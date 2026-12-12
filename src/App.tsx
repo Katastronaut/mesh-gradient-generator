@@ -17,7 +17,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useHistory } from "@/hooks/use-history"
 import { useTheme } from "@/hooks/use-theme"
 import { MAX_COLORS, type MeshState, decodeState, defaultState, encodeState, generateNew, moveShape, shapeCenter, shuffleShapes } from "@/lib/mesh"
-import { buildSVG, download, rasterize } from "@/lib/render"
+import { CssCode } from "@/components/css-code"
+import { EXPORT_FORMATS, downloadExport, exportSize, isVector } from "@/lib/export"
+import { buildSVG } from "@/lib/render"
 
 const STORAGE_KEY = "mesh-gradient-generator:state"
 const MIN_SCALE = 0.02
@@ -249,15 +251,13 @@ function InfoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
 
 function ExportPopover({ state, format, setFormat }: { state: MeshState; format: ExportFormat; setFormat: (f: ExportFormat) => void }) {
   const [busy, setBusy] = useState(false)
-  const w = Math.round(state.width * state.scale)
-  const h = Math.round(state.height * state.scale)
+  const { w, h } = exportSize(state, format)
 
   const run = async () => {
+    if (format === "css") return
     setBusy(true)
     try {
-      const name = `mesh-gradient-${w}x${h}`
-      if (format === "svg") download(new Blob([buildSVG(state, "ex", w, h)], { type: "image/svg+xml" }), `${name}.svg`)
-      else download(await rasterize(state, format === "png" ? "image/png" : "image/jpeg"), `${name}.${format}`)
+      await downloadExport(state, format)
       toast.success("Downloaded – no watermark.")
     } catch (e) {
       toast.error((e as Error).message)
@@ -276,18 +276,26 @@ function ExportPopover({ state, format, setFormat }: { state: MeshState; format:
       <PopoverContent align="end" className="w-72 space-y-4">
         <p className="text-sm font-semibold">Export Options</p>
         <ToggleGroup type="single" variant="outline" value={format} onValueChange={(v) => v && setFormat(v as ExportFormat)} className="w-full">
-          {(["png", "jpg", "svg"] as const).map((f) => (
+          {EXPORT_FORMATS.map((f) => (
             <ToggleGroupItem key={f} value={f} className="flex-1 uppercase">
               {f}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
         <p className="text-xs text-muted-foreground">
-          {w} × {h}px{state.scale !== 1 ? ` (${state.scale}x)` : ""} · size and scale in the panel
+          {format === "css"
+            ? `${w} × ${h} · CSS background, scales to any size`
+            : isVector(format)
+              ? `${w} × ${h}px · vector, scale doesn't apply`
+              : `${w} × ${h}px${state.scale !== 1 ? ` (${state.scale}x)` : ""} · size and scale in the panel`}
         </p>
-        <Button className="w-full" onClick={run} disabled={busy}>
-          <Download /> {busy ? "Exporting…" : `Download ${format.toUpperCase()}`}
-        </Button>
+        {format === "css" ? (
+          <CssCode state={state} />
+        ) : (
+          <Button className="w-full" onClick={run} disabled={busy}>
+            <Download /> {busy ? "Exporting…" : `Download ${format.toUpperCase()}`}
+          </Button>
+        )}
       </PopoverContent>
     </Popover>
   )

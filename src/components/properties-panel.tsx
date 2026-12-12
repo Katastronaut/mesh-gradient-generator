@@ -44,10 +44,11 @@ import {
   shuffleColors,
   withColors,
 } from "@/lib/mesh"
-import { buildSVG, download, rasterize } from "@/lib/render"
+import { CssCode } from "@/components/css-code"
+import { EXPORT_FORMATS, type ExportFormat, downloadExport, exportSize, isVector } from "@/lib/export"
 import { cn } from "@/lib/utils"
 
-export type ExportFormat = "png" | "jpg" | "svg"
+export type { ExportFormat }
 
 type Props = {
   state: MeshState
@@ -415,15 +416,14 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
 
 function ExportSection({ state, patch, format, setFormat }: Props) {
   const [busy, setBusy] = useState(false)
-  const w = Math.round(state.width * state.scale)
-  const h = Math.round(state.height * state.scale)
+  const { w, h } = exportSize(state, format)
+  const vector = isVector(format)
 
   const run = async () => {
+    if (format === "css") return
     setBusy(true)
     try {
-      const name = `mesh-gradient-${w}x${h}`
-      if (format === "svg") download(new Blob([buildSVG(state, "ex", w, h)], { type: "image/svg+xml" }), `${name}.svg`)
-      else download(await rasterize(state, format === "png" ? "image/png" : "image/jpeg"), `${name}.${format}`)
+      await downloadExport(state, format)
       toast.success("Downloaded – no watermark.")
     } catch (e) {
       toast.error((e as Error).message)
@@ -437,7 +437,9 @@ function ExportSection({ state, patch, format, setFormat }: Props) {
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_28px] items-center gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SelectButton>{state.scale}x</SelectButton>
+            <SelectButton disabled={vector} title={vector ? `${format.toUpperCase()} is vector – scale doesn't apply` : undefined}>
+              {vector ? "1x" : `${state.scale}x`}
+            </SelectButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-28 text-xs">
             {[0.5, 1, 2].map((sc) => (
@@ -452,7 +454,7 @@ function ExportSection({ state, patch, format, setFormat }: Props) {
             <SelectButton>{format.toUpperCase()}</SelectButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-28 text-xs">
-            {(["png", "jpg", "svg"] as const).map((f) => (
+            {EXPORT_FORMATS.map((f) => (
               <DropdownMenuItem key={f} onClick={() => setFormat(f)}>
                 {f.toUpperCase()} {format === f && <Check className="ml-auto" />}
               </DropdownMenuItem>
@@ -461,9 +463,13 @@ function ExportSection({ state, patch, format, setFormat }: Props) {
         </DropdownMenu>
         <span />
       </div>
-      <Button variant="outline" className="h-8 w-full rounded-[5px] text-[11px] font-medium" onClick={run} disabled={busy}>
-        {busy ? "Exporting…" : `Export ${w} × ${h}`}
-      </Button>
+      {format === "css" ? (
+        <CssCode state={state} />
+      ) : (
+        <Button variant="outline" className="h-8 w-full rounded-[5px] text-[11px] font-medium" onClick={run} disabled={busy}>
+          {busy ? "Exporting…" : `Export ${w} × ${h}`}
+        </Button>
+      )}
     </PanelSection>
   )
 }
@@ -509,7 +515,10 @@ function SelectButton({ children, className, ...props }: React.ComponentProps<"b
   return (
     <button
       type="button"
-      className={cn("flex h-7 w-full items-center gap-1.5 rounded-[5px] border px-2 text-left hover:border-foreground/25", className)}
+      className={cn(
+        "flex h-7 w-full items-center gap-1.5 rounded-[5px] border px-2 text-left hover:border-foreground/25 disabled:pointer-events-none disabled:opacity-40",
+        className,
+      )}
       {...props}
     >
       {children}
