@@ -32,6 +32,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   DEFAULT_FILTERS,
+  composeShapes,
   MAX_COLORS,
   MIN_COLORS,
   type MeshState,
@@ -409,6 +410,31 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => patch({ grainType: "soft" })}>
               Soft Noise {state.grainType === "soft" && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SelectButton className="col-span-2" title="Render style">
+              <span className="text-muted-foreground">Style</span>
+              {state.style === "flow" ? "Flow" : "Mesh"}
+            </SelectButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-60 text-xs">
+            <DropdownMenuLabel className="text-[11px]">Render style</DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => patch({ style: "flow", shapes: composeShapes("flow", state.width, state.height, state.colors.length) })}>
+              <div>
+                Flow
+                <div className="text-[11px] text-muted-foreground">Curved shapes, crisp folds and wide glows</div>
+              </div>
+              {state.style === "flow" && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => patch({ style: "mesh", shapes: composeShapes("mesh", state.width, state.height, state.colors.length) })}>
+              <div>
+                Mesh
+                <div className="text-[11px] text-muted-foreground">Angular shapes, one shared blur</div>
+              </div>
+              {state.style === "mesh" && <Check className="ml-auto" />}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

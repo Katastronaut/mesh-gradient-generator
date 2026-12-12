@@ -61,6 +61,29 @@ function noiseImage() {
  * contrast → hue rotation, then a grain layer on top. The same markup drives the
  * preview and every export, so what you see is what you download.
  */
+/**
+ * Smooth closed curve through the four corners (a smooth blob instead of a
+ * quadrilateral). The handle length 0.276·(next − previous) makes four points
+ * on an ellipse come out as that ellipse (0.5523 per radius, as for a circle).
+ */
+function smoothPath(p: number[]) {
+  const P = [0, 1, 2, 3].map((i) => [p[2 * i], p[2 * i + 1]])
+  const at = (i: number) => P[(i + 4) % 4]
+  let d = `M${f(P[0][0])} ${f(P[0][1])}`
+  for (let i = 0; i < 4; i++) {
+    const [a, b, c, e] = [at(i - 1), at(i), at(i + 1), at(i + 2)]
+    const k = 0.2761
+    d += `C${f(b[0] + (c[0] - a[0]) * k)} ${f(b[1] + (c[1] - a[1]) * k)} ${f(c[0] - (e[0] - b[0]) * k)} ${f(c[1] - (e[1] - b[1]) * k)} ${f(c[0])} ${f(c[1])}`
+  }
+  return d + "Z"
+}
+
+/**
+ * Flow style: a shape's blur relative to the Blur setting, on a log scale from
+ * 0.18× (soft 0: a crisp fold) to 2× (soft 1: a glow that spans the canvas).
+ */
+export const flowBlur = (std: number, soft: number) => std * 0.18 * Math.pow(2 / 0.18, soft)
+
 export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s.height) {
   const { width: w, height: h } = s
   const id = (n: string) => `${idPrefix}-${n}`
@@ -76,6 +99,20 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
     .join("")
 
   const std = (0.05 + (s.blur / 100) * 0.1) * w
+  const flow = s.style === "flow"
+  let flowShapes = ""
+  let flowDefs = ""
+  if (flow) {
+    s.shapes.forEach((sh, k) => {
+      if (!visible(sh.color)) return
+      const p = sh.pts.map((v, i) => v * (i % 2 ? h : w))
+      const d = smoothPath(p)
+      const sd = flowBlur(std, sh.soft)
+      const region = (r: number) => `x="${f(-3 * r)}" y="${f(-3 * r)}" width="${f(w + 6 * r)}" height="${f(h + 6 * r)}" filterUnits="userSpaceOnUse"`
+      flowShapes += `<path d="${d}" ${paint(s.colors[sh.color])} filter="url(#${id("b" + k)})"/>`
+      flowDefs += `<filter id="${id("b" + k)}" ${region(sd)} color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${f(sd)}"/></filter>`
+    })
+  }
   const hasBright = s.brightness !== 100
   const hasContrast = s.contrast !== 100
   const hasHue = s.hue > 0
@@ -91,10 +128,10 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
     `<g${hasHue ? ` filter="url(#${id("hue")})"` : ""}>`,
     `<g${hasContrast ? ` filter="url(#${id("contrast")})"` : ""}>`,
     `<g${hasBright ? ` filter="url(#${id("brightness")})"` : ""}>`,
-    `<g filter="url(#${id("blur")})">`,
-    `<rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>`,
-    shapes,
-    `</g></g></g></g>`,
+    flow
+      ? `<rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${flowShapes}`
+      : `<g filter="url(#${id("blur")})"><rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${shapes}</g>`,
+    `</g></g></g>`,
     hasGrain && s.grainType === "svg" ? `<rect width="${w}" height="${h}" fill="#fff" filter="url(#${id("noise")})"/>` : "",
     hasGrain && s.grainType === "image" ? `<rect width="${w}" height="${h}" fill="url(#${id("noise-tile")})" style="mix-blend-mode:color-burn"/>` : "",
     hasGrain && s.grainType === "soft" ? `<rect width="${w}" height="${h}" fill="#808080" filter="url(#${id("soft")})" style="mix-blend-mode:overlay" opacity="${f(SOFT_OPACITY * s.grain)}"/>` : "",
@@ -119,7 +156,8 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
     hasGrain && s.grainType === "image"
       ? `<pattern id="${id("noise-tile")}" x="0" y="0" width="${tile}" height="${tile}" patternUnits="userSpaceOnUse"><image href="${noiseImage()}" xlink:href="${noiseImage()}" width="${tile}" height="${tile}"/></pattern>`
       : "",
-    `<filter id="${id("blur")}" x="${f(-std)}" y="${f(-std)}" width="${f(w + 2 * std)}" height="${f(h + 2 * std)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+    flowDefs,
+    flow ? "" : `<filter id="${id("blur")}" x="${f(-std)}" y="${f(-std)}" width="${f(w + 2 * std)}" height="${f(h + 2 * std)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
       // flood + blend first, like the reference: browsers then blur in the same precision
       `<feFlood flood-opacity="0" result="bg"/><feBlend mode="normal" in="SourceGraphic" in2="bg" result="shape"/>` +
       `<feGaussianBlur stdDeviation="${f(std)}"/></filter>`,

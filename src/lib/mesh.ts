@@ -11,9 +11,18 @@ export type Shape = {
   id: string
   color: number // index into MeshState.colors
   pts: number[]
+  /** Flow style only: 0 = crisp fold edge … 1 = as soft as the Blur setting. */
+  soft: number
 }
 
 export type GrainType = "svg" | "image" | "soft"
+
+/**
+ * mesh: the reference tool's pipeline – straight quadrilaterals, one shared blur.
+ * flow: shader-like – curved shapes, each with its own edge softness, so crisp
+ *       folds sit next to glows that span the canvas.
+ */
+export type RenderStyle = "mesh" | "flow"
 
 export type MeshState = {
   colors: string[] // #rrggbb or #rrggbbaa
@@ -21,6 +30,7 @@ export type MeshState = {
   shapes: Shape[]
   grain: number // 0 … 1
   grainType: GrainType
+  style: RenderStyle
   blur: number // 0 … 100
   contrast: number // 100 … 200
   brightness: number // 100 … 200
@@ -200,9 +210,43 @@ export function makeShapes(w: number, h: number, colorCount: number, count = SHA
       bh = bw + randomInt(-j / 2, j / 2)
     }
     const px = [randomInt(x, x + bw), y, x, randomInt(y, y + bh), randomInt(x, x + bw), y + bh, x + bw, randomInt(y, y + bh)]
-    return { id: uid(), color: Math.floor(Math.random() * colorCount), pts: px.map((v, k) => v / (k % 2 ? h : w)) }
+    return { id: uid(), color: Math.floor(Math.random() * colorCount), pts: px.map((v, k) => v / (k % 2 ? h : w)), soft: Math.random() }
   })
 }
+
+/**
+ * Flow composition, modelled on soft editorial "shader" gradients: one or two
+ * large crisp shapes (1.2–2× the canvas) sit mostly off-canvas so that only a
+ * long, gently curved edge – a fold – crosses the picture. They are layered
+ * between broad, very soft glows (0.7–1.3×): two below give the base field, the
+ * ones above wash over the folds so colour keeps flowing across them.
+ */
+export function makeFlowShapes(w: number, h: number, colorCount: number, count = SHAPE_COUNT): Shape[] {
+  const big = Math.max(w, h)
+  const folds = Math.random() < 0.5 ? 1 : 2
+  // corners near the middle of each side: the curve through them is close to an ellipse
+  const box = (cx: number, cy: number, bw: number, bh: number, soft: number, j: number): Shape => {
+    const jx = () => rand(-j, j) * bw
+    const jy = () => rand(-j, j) * bh
+    const px = [cx + jx(), cy - bh / 2, cx - bw / 2, cy + jy(), cx + jx(), cy + bh / 2, cx + bw / 2, cy + jy()]
+    return { id: uid(), color: Math.floor(Math.random() * colorCount), pts: px.map((v, k) => v / (k % 2 ? h : w)), soft }
+  }
+  const glow = () => {
+    const bw = rand(0.7, 1.3) * big
+    return box(rand(-0.2, 1.2) * w, rand(-0.2, 1.2) * h, bw, bw * rand(0.7, 1.3), rand(0.7, 1), 0.3)
+  }
+  const fold = () => {
+    const bw = rand(1.2, 2) * big
+    const bh = bw * rand(0.6, 1.1)
+    const a = rand(0, 2 * Math.PI)
+    const reach = rand(0.3, 0.48) // centre offset as a share of the shape size: the edge lands in the picture
+    return box(w / 2 + Math.cos(a) * bw * reach, h / 2 + Math.sin(a) * bh * reach, bw, bh, rand(0.05, 0.35), 0.12)
+  }
+  return [glow(), glow(), ...Array.from({ length: folds }, fold), ...Array.from({ length: count - 2 - folds }, glow)]
+}
+
+export const composeShapes = (style: RenderStyle, w: number, h: number, colorCount: number) =>
+  style === "flow" ? makeFlowShapes(w, h, colorCount) : makeShapes(w, h, colorCount)
 
 /** Centre of a shape's bounding box – where its handle sits in "Adjust color position". */
 export function shapeCenter(sh: Shape) {
@@ -219,7 +263,7 @@ export function moveShape(sh: Shape, cx: number, cy: number): Shape {
 }
 
 /** "Random" under the canvas: a new composition with the current colours. */
-export const shuffleShapes = (s: MeshState): MeshState => ({ ...s, shapes: makeShapes(s.width, s.height, s.colors.length) })
+export const shuffleShapes = (s: MeshState): MeshState => ({ ...s, shapes: composeShapes(s.style, s.width, s.height, s.colors.length) })
 
 /** New palette: shapes keep their colour slot; slots that no longer exist get a random colour. */
 export function withColors(s: MeshState, colors: string[]): MeshState {
@@ -253,13 +297,16 @@ export function removeColor(s: MeshState, index: number): MeshState {
 export const DEFAULT_FILTERS = { grain: 0.3, blur: 50, contrast: 100, brightness: 100, hue: 0 }
 
 export function defaultState(): MeshState {
-  const colors = PALETTES[0]
+  const colors = PALETTES[PALETTES.length - 6] // lilac → blue
   return {
     colors,
     hidden: colors.map(() => false),
-    shapes: makeShapes(2000, 1000, colors.length),
+    shapes: makeFlowShapes(2000, 1000, colors.length),
     ...DEFAULT_FILTERS,
-    grainType: "svg",
+    blur: 85,
+    grain: 0.12,
+    grainType: "soft",
+    style: "flow",
     width: 2000,
     height: 1000,
     lockRatio: true,
@@ -270,20 +317,23 @@ export function defaultState(): MeshState {
 /**
  * "Generate New", as in the reference: another preset palette in shuffled order,
  * random blur 30–80, grain 0–0.5, contrast and brightness 100–120, hue 0,
- * and a new composition.
+ * and a new composition. Flow style uses blur 70–100 (its shapes scale that
+ * from 0.18× to 2×) and, with Soft Noise, a fine grain of 0.05–0.25.
  */
 export function generateNew(s: MeshState): MeshState {
   const current = JSON.stringify(s.colors)
-  const others = PALETTES.filter((p) => JSON.stringify(p) !== current)
-  const colors = shuffle(pick(others.length ? others : PALETTES))
+  // Flow favours close-hue palettes (the last six presets), which suit its soft folds
+  const pool = s.style === "flow" && Math.random() < 0.6 ? PALETTES.slice(-6) : PALETTES
+  const others = pool.filter((p) => JSON.stringify(p) !== current)
+  const colors = shuffle(pick(others.length ? others : pool))
   const between = (a: number, b: number) => Math.round(a + Math.random() * (b - a))
   return {
     ...s,
     colors,
     hidden: colors.map(() => false),
-    shapes: makeShapes(s.width, s.height, colors.length),
-    blur: between(30, 80),
-    grain: between(0, 50) / 100,
+    shapes: composeShapes(s.style, s.width, s.height, colors.length),
+    blur: s.style === "flow" ? between(70, 100) : between(30, 80),
+    grain: s.grainType === "soft" ? between(5, 25) / 100 : between(0, 50) / 100,
     contrast: between(100, 120),
     brightness: between(100, 120),
     hue: 0,
@@ -300,7 +350,8 @@ export function encodeState(s: MeshState): string {
   const c = {
     c: s.colors,
     hd: s.hidden.some(Boolean) ? s.hidden.map((h) => (h ? 1 : 0)) : undefined,
-    p: s.shapes.map((sh) => [sh.color, ...sh.pts.map(r3)]),
+    p: s.shapes.map((sh) => [sh.color, ...sh.pts.map(r3), r3(sh.soft)]),
+    st: s.style,
     g: s.grain,
     gt: s.grainType,
     bl: s.blur,
@@ -322,7 +373,9 @@ export function decodeState(str: string): MeshState | null {
     if (!Array.isArray(c.c)) return null
     const colors: string[] = c.c.slice(0, MAX_COLORS)
     const shapes: Shape[] = Array.isArray(c.p)
-      ? (c.p as number[][]).filter((a) => a.length === 9).map(([color, ...pts]) => ({ id: uid(), color: Math.min(color, colors.length - 1), pts }))
+      ? (c.p as number[][])
+          .filter((a) => a.length === 9 || a.length === 10)
+          .map(([color, ...rest]) => ({ id: uid(), color: Math.min(color, colors.length - 1), pts: rest.slice(0, 8), soft: rest[8] ?? Math.random() }))
       : makeShapes(c.w ?? d.width, c.ht ?? d.height, colors.length) // links from the earlier blob version
     return {
       colors,
@@ -330,6 +383,7 @@ export function decodeState(str: string): MeshState | null {
       shapes,
       grain: c.g ?? d.grain,
       grainType: c.gt === "image" || c.gt === "soft" ? c.gt : "svg",
+      style: c.st === "flow" ? "flow" : "mesh", // links from before the Flow style keep their look
       blur: c.bl ?? d.blur,
       contrast: c.ct ?? d.contrast,
       brightness: c.br ?? d.brightness,
