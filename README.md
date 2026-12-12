@@ -3,7 +3,7 @@
 A free, open-source mesh gradient generator: create liquid, warped mesh gradients with noise, right in the browser.
 **No login. No watermark. No limits.**
 
-**Live:** https://__OWNER__.github.io/mesh-gradient-generator/
+**Live:** https://katastronaut.github.io/mesh-gradient-generator/
 
 ## Features
 
