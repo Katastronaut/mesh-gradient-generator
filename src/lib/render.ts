@@ -1,6 +1,9 @@
 import type { MeshState } from "./mesh"
 
-// Deterministic PRNG so every blob keeps its shape between renders.
+// filter values are written unrounded, exactly as the reference computes them
+const f = (n: number) => +n.toPrecision(12)
+
+// Deterministic PRNG so the noise tile is identical in preview and export.
 function mulberry32(a: number) {
   return () => {
     a |= 0
@@ -11,31 +14,6 @@ function mulberry32(a: number) {
   }
 }
 
-const f = (n: number) => +n.toFixed(1)
-
-/** Closed, smooth, organic outline (Catmull-Rom through jittered polar points). */
-function blobPath(cx: number, cy: number, r: number, seed: number) {
-  const rnd = mulberry32(seed)
-  const n = 7
-  const rot = rnd() * Math.PI * 2
-  const pts = Array.from({ length: n }, (_, i) => {
-    const a = rot + (i / n) * Math.PI * 2
-    const rr = r * (0.65 + rnd() * 0.6)
-    return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * (0.75 + rnd() * 0.4)]
-  })
-  let d = `M${f(pts[0][0])},${f(pts[0][1])}`
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[(i - 1 + n) % n]
-    const p1 = pts[i]
-    const p2 = pts[(i + 1) % n]
-    const p3 = pts[(i + 2) % n]
-    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6]
-    const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6]
-    d += `C${f(c1[0])},${f(c1[1])} ${f(c2[0])},${f(c2[1])} ${f(p2[0])},${f(p2[1])}`
-  }
-  return d + "Z"
-}
-
 function paint(hex: string) {
   const h = hex.replace("#", "")
   if (h.length === 8) return `fill="#${h.slice(0, 6)}" fill-opacity="${f(parseInt(h.slice(6), 16) / 255)}"`
@@ -43,17 +21,23 @@ function paint(hex: string) {
 }
 
 let noiseUrl: string | null = null
-/** Grey-scale noise tile used for the "Noise Image" grain type. */
+/**
+ * "Noise Image" grain tile: 145 px, ~40 % transparent, the rest mid-grey specks
+ * at 7 % or 14 % alpha – the same make-up as the reference tool's tile.
+ */
 function noiseImage() {
   if (noiseUrl) return noiseUrl
+  const size = 145
+  const rnd = mulberry32(15)
   const c = document.createElement("canvas")
-  c.width = c.height = 256
+  c.width = c.height = size
   const ctx = c.getContext("2d")!
-  const img = ctx.createImageData(256, 256)
+  const img = ctx.createImageData(size, size)
   for (let i = 0; i < img.data.length; i += 4) {
-    const v = Math.random() * 255
+    if (rnd() < 0.39) continue
+    const v = 85 + Math.round(rnd() * 71)
     img.data[i] = img.data[i + 1] = img.data[i + 2] = v
-    img.data[i + 3] = 255
+    img.data[i + 3] = rnd() < 0.67 ? 18 : 35
   }
   ctx.putImageData(img, 0, 0)
   noiseUrl = c.toDataURL("image/png")
@@ -61,68 +45,65 @@ function noiseImage() {
 }
 
 /**
- * Builds the complete gradient as an SVG document. The same markup is used for the
- * live preview and for every export, so what you see is exactly what you download.
+ * Builds the gradient as an SVG document with the reference tool's pipeline:
+ * background (first colour) + six quadrilaterals → Gaussian blur → brightness →
+ * contrast → hue rotation, then a grain layer on top. The same markup drives the
+ * preview and every export, so what you see is what you download.
  */
 export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s.height) {
   const { width: w, height: h } = s
-  const unit = Math.sqrt(w * h)
-  const R = unit * 0.42
-  const blur = unit * (0.012 + (s.blur / 100) * 0.16)
-  const pad = Math.max(w, h)
   const id = (n: string) => `${idPrefix}-${n}`
+  const visible = (i: number) => s.colors[i] && !s.hidden[i]
 
-  const blobs = s.blobs
-    .filter((b) => s.colors[b.color] && !s.hidden[b.color])
-    .map((b) => `<path d="${blobPath(b.x * w, b.y * h, R, b.seed)}" ${paint(s.colors[b.color])}/>`)
+  const bg = s.colors.find((_, i) => visible(i)) ?? "#ffffff"
+  const shapes = s.shapes
+    .filter((sh) => visible(sh.color))
+    .map((sh) => {
+      const p = sh.pts.map((v, k) => Math.round(v * (k % 2 ? h : w)))
+      return `<path d="M${p[0]} ${p[1]}L${p[2]} ${p[3]}L${p[4]} ${p[5]}L${p[6]} ${p[7]}" ${paint(s.colors[sh.color])}/>`
+    })
     .join("")
 
+  const std = (0.05 + (s.blur / 100) * 0.1) * w
+  const hasBright = s.brightness !== 100
+  const hasContrast = s.contrast !== 100
+  const hasHue = s.hue > 0
+  const hasGrain = s.grain > 0
+  const b = s.brightness / 100
   const c = s.contrast / 100
-  const br = s.brightness / 100
-  const adjust = c !== 1 || br !== 1 || s.hue !== 0
-
-  const tile = Math.round(256 * Math.max(1, unit / 1400))
-  const grain =
-    s.grain <= 0
-      ? ""
-      : s.grainType === "svg"
-        ? `<rect width="${w}" height="${h}" filter="url(#${id("grain")})" opacity="${f(s.grain)}" style="mix-blend-mode:overlay"/>`
-        : `<rect width="${w}" height="${h}" fill="url(#${id("noise")})" opacity="${f(s.grain)}" style="mix-blend-mode:overlay"/>`
+  const transfer = (attrs: string) => `<feComponentTransfer><feFuncR type="linear" ${attrs}/><feFuncG type="linear" ${attrs}/><feFuncB type="linear" ${attrs}/></feComponentTransfer>`
+  const tile = f(0.02 * w + 0.2 * s.grain * w)
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${outW}" height="${outH}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`,
-    `<defs>`,
-    `<clipPath id="${id("clip")}"><rect width="${w}" height="${h}"/></clipPath>`,
-    `<filter id="${id("blur")}" filterUnits="userSpaceOnUse" x="${-pad}" y="${-pad}" width="${w + pad * 2}" height="${h + pad * 2}" color-interpolation-filters="sRGB">`,
-    `<feGaussianBlur stdDeviation="${f(blur)}"/>`,
-    `</filter>`,
-    adjust
-      ? `<filter id="${id("adjust")}" filterUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${h}" color-interpolation-filters="sRGB">` +
-        `<feComponentTransfer><feFuncR type="linear" slope="${f(br)}"/><feFuncG type="linear" slope="${f(br)}"/><feFuncB type="linear" slope="${f(br)}"/></feComponentTransfer>` +
-        `<feComponentTransfer><feFuncR type="linear" slope="${f(c)}" intercept="${f(0.5 - 0.5 * c)}"/><feFuncG type="linear" slope="${f(c)}" intercept="${f(0.5 - 0.5 * c)}"/><feFuncB type="linear" slope="${f(c)}" intercept="${f(0.5 - 0.5 * c)}"/></feComponentTransfer>` +
-        `<feColorMatrix type="hueRotate" values="${f(s.hue)}"/>` +
-        `</filter>`
-      : "",
-    s.grain > 0 && s.grainType === "svg"
-      ? `<filter id="${id("grain")}" filterUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${h}">` +
-        `<feTurbulence type="fractalNoise" baseFrequency="${f(0.9 * Math.min(1, 1400 / unit) * 100) / 100}" numOctaves="3" stitchTiles="stitch"/>` +
-        `<feColorMatrix type="saturate" values="0"/>` +
-        `<feComponentTransfer><feFuncA type="linear" slope="0" intercept="1"/></feComponentTransfer>` +
-        `</filter>`
-      : "",
-    s.grain > 0 && s.grainType === "image"
-      ? `<pattern id="${id("noise")}" patternUnits="userSpaceOnUse" width="${tile}" height="${tile}"><image href="${noiseImage()}" xlink:href="${noiseImage()}" width="${tile}" height="${tile}"/></pattern>`
-      : "",
-    `</defs>`,
-    `<g clip-path="url(#${id("clip")})">`,
-    `<g${adjust ? ` filter="url(#${id("adjust")})"` : ""}>`,
+    `<g${hasHue ? ` filter="url(#${id("hue")})"` : ""}>`,
+    `<g${hasContrast ? ` filter="url(#${id("contrast")})"` : ""}>`,
+    `<g${hasBright ? ` filter="url(#${id("brightness")})"` : ""}>`,
     `<g filter="url(#${id("blur")})">`,
-    `<rect x="${-pad}" y="${-pad}" width="${w + pad * 2}" height="${h + pad * 2}" ${paint(s.colors.find((_, i) => !s.hidden[i]) ?? "#ffffff")}/>`,
-    blobs,
-    `</g>`,
-    `</g>`,
-    grain,
-    `</g>`,
+    `<rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>`,
+    shapes,
+    `</g></g></g></g>`,
+    hasGrain && s.grainType === "svg" ? `<rect width="${w}" height="${h}" fill="#fff" filter="url(#${id("noise")})"/>` : "",
+    hasGrain && s.grainType === "image" ? `<rect width="${w}" height="${h}" fill="url(#${id("noise-tile")})" style="mix-blend-mode:color-burn"/>` : "",
+    `<defs>`,
+    hasBright ? `<filter id="${id("brightness")}">${transfer(`slope="${f(b)}"`)}</filter>` : "",
+    hasContrast ? `<filter id="${id("contrast")}">${transfer(`slope="${f(c)}" intercept="${f(0.5 - 0.5 * c)}"`)}</filter>` : "",
+    hasHue ? `<filter id="${id("hue")}"><feColorMatrix type="hueRotate" values="${f(s.hue)}"/></filter>` : "",
+    hasGrain && s.grainType === "svg"
+      ? `<filter id="${id("noise")}" x="${f(-0.4 * w)}" y="${f(-0.4 * h)}" width="${f(1.4 * w)}" height="${f(1.4 * h)}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="linearRGB">` +
+        `<feTurbulence type="fractalNoise" baseFrequency="${f(0.04 + 0.16 * s.grain)}" numOctaves="4" seed="15" stitchTiles="noStitch" x="0" y="0" width="${w}" height="${h}" result="turbulence"/>` +
+        `<feSpecularLighting surfaceScale="10" specularConstant="${f(0.01 + 1.2 * s.grain)}" specularExponent="20" lighting-color="#fff" x="0" y="0" width="${w}" height="${h}" in="turbulence" result="specularLighting">` +
+        `<feDistantLight azimuth="3" elevation="100"/>` +
+        `</feSpecularLighting></filter>`
+      : "",
+    hasGrain && s.grainType === "image"
+      ? `<pattern id="${id("noise-tile")}" x="0" y="0" width="${tile}" height="${tile}" patternUnits="userSpaceOnUse"><image href="${noiseImage()}" xlink:href="${noiseImage()}" width="${tile}" height="${tile}"/></pattern>`
+      : "",
+    `<filter id="${id("blur")}" x="${f(-std)}" y="${f(-std)}" width="${f(w + 2 * std)}" height="${f(h + 2 * std)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+      // flood + blend first, like the reference: browsers then blur in the same precision
+      `<feFlood flood-opacity="0" result="bg"/><feBlend mode="normal" in="SourceGraphic" in2="bg" result="shape"/>` +
+      `<feGaussianBlur stdDeviation="${f(std)}"/></filter>`,
+    `</defs>`,
     `</svg>`,
   ].join("")
 }

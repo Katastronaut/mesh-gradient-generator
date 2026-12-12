@@ -2,13 +2,15 @@
 // Data model
 // ---------------------------------------------------------------------------
 
-/** One blurred colour blob. Positions are relative to the canvas and may lie outside it (-0.4 … 1.4). */
-export type Blob = {
+/**
+ * One blurred colour shape: a quadrilateral, exactly as in the reference tool.
+ * `pts` holds the four corners [x0, y0, … x3, y3] relative to the canvas size,
+ * so the composition scales with the canvas (corners may lie far outside it).
+ */
+export type Shape = {
   id: string
   color: number // index into MeshState.colors
-  x: number
-  y: number
-  seed: number // drives the organic outline of the blob
+  pts: number[]
 }
 
 export type GrainType = "svg" | "image"
@@ -16,7 +18,7 @@ export type GrainType = "svg" | "image"
 export type MeshState = {
   colors: string[] // #rrggbb or #rrggbbaa
   hidden: boolean[] // per colour, toggled with the eye icon
-  blobs: Blob[]
+  shapes: Shape[]
   grain: number // 0 … 1
   grainType: GrainType
   blur: number // 0 … 100
@@ -31,7 +33,7 @@ export type MeshState = {
 
 export const MIN_COLORS = 2
 export const MAX_COLORS = 8
-export const BLOBS_PER_COLOR = 2
+export const SHAPE_COUNT = 6
 
 export const RATIOS: [number, number][] = [
   [1, 1], [2, 1], [3, 1], [3, 2], [4, 3], [7, 4], [8, 7], [16, 9],
@@ -125,7 +127,6 @@ export const PALETTES: string[][] = [
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
 const rand = (min: number, max: number) => min + Math.random() * (max - min)
-const randSeed = () => Math.floor(Math.random() * 1e6)
 
 export function hslToHex(h: number, s: number, l: number) {
   s /= 100
@@ -150,38 +151,82 @@ export function randomColors(count: number): string[] {
   })
 }
 
-function blobFor(color: number): Blob {
-  return { id: uid(), color, x: rand(-0.2, 1.2), y: rand(-0.2, 1.2), seed: randSeed() }
-}
+const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min
+const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)]
 
-export function blobsFor(colorCount: number): Blob[] {
-  const out: Blob[] = []
-  for (let c = 0; c < colorCount; c++) for (let i = 0; i < BLOBS_PER_COLOR; i++) out.push(blobFor(c))
-  return out
-}
-
-export const shuffleBlobs = (s: MeshState): MeshState => ({ ...s, blobs: blobsFor(s.colors.length) })
-
-export function withColors(s: MeshState, colors: string[]): MeshState {
-  // keep existing blob positions where possible
-  const blobs = s.blobs.filter((b) => b.color < colors.length)
-  for (let c = 0; c < colors.length; c++) {
-    while (blobs.filter((b) => b.color === c).length < BLOBS_PER_COLOR) blobs.push(blobFor(c))
+export function shuffle<T>(a: T[]): T[] {
+  const r = [...a]
+  for (let i = r.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[r[i], r[j]] = [r[j], r[i]]
   }
-  return { ...s, colors, hidden: colors.map((_, i) => s.hidden[i] ?? false), blobs }
+  return r
 }
 
+/**
+ * The reference tool's composition: six quadrilaterals on a 3 × 3 offset grid.
+ * Each one gets a square-ish bounding box (min(w,h) … 0.8·max(w,h)), jittered by
+ * ±10 % of that maximum, with one corner on every side of the box.
+ */
+export function makeShapes(w: number, h: number, colorCount: number, count = SHAPE_COUNT): Shape[] {
+  const max = Math.round(0.8 * Math.max(w, h))
+  const min = Math.round(Math.min(w, h))
+  const j = 0.1 * max
+  return Array.from({ length: count }, (_, i) => {
+    const row = -0.2 + Math.floor(i / 2) / 2
+    const col = -0.2 + (i % 3) / 3
+    const x = Math.round(randomInt(col * w - j, col * w + j))
+    const y = Math.round(randomInt(row * h - j, row * h + j))
+    const bw = randomInt(min, max)
+    const bh = bw + randomInt(-j, j)
+    const px = [randomInt(x, x + bw), y, x, randomInt(y, y + bh), randomInt(x, x + bw), y + bh, x + bw, randomInt(y, y + bh)]
+    return { id: uid(), color: Math.floor(Math.random() * colorCount), pts: px.map((v, k) => v / (k % 2 ? h : w)) }
+  })
+}
+
+/** Centre of a shape's bounding box – where its handle sits in "Adjust color position". */
+export function shapeCenter(sh: Shape) {
+  const xs = sh.pts.filter((_, k) => k % 2 === 0)
+  const ys = sh.pts.filter((_, k) => k % 2 === 1)
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
+}
+
+export function moveShape(sh: Shape, cx: number, cy: number): Shape {
+  const c = shapeCenter(sh)
+  const dx = cx - c.x
+  const dy = cy - c.y
+  return { ...sh, pts: sh.pts.map((v, k) => v + (k % 2 ? dy : dx)) }
+}
+
+/** "Random" under the canvas: a new composition with the current colours. */
+export const shuffleShapes = (s: MeshState): MeshState => ({ ...s, shapes: makeShapes(s.width, s.height, s.colors.length) })
+
+/** New palette: shapes keep their colour slot; slots that no longer exist get a random colour. */
+export function withColors(s: MeshState, colors: string[]): MeshState {
+  const shapes = s.shapes.map((sh) => (sh.color < colors.length ? sh : { ...sh, color: Math.floor(Math.random() * colors.length) }))
+  return { ...s, colors, hidden: colors.map((_, i) => s.hidden[i] ?? false), shapes }
+}
+
+/** "Randomize colors": shuffles the palette order (the first colour is the background). */
+export function shuffleColors(s: MeshState): MeshState {
+  const order = shuffle(s.colors.map((_, i) => i))
+  return { ...s, colors: order.map((i) => s.colors[i]), hidden: order.map((i) => s.hidden[i]) }
+}
+
+/** Like the reference, a new colour is not used by any shape until the next Random / Generate New. */
 export function addColor(s: MeshState, color: string): MeshState {
-  const c = s.colors.length
-  return { ...s, colors: [...s.colors, color], hidden: [...s.hidden, false], blobs: [...s.blobs, ...Array.from({ length: BLOBS_PER_COLOR }, () => blobFor(c))] }
+  return { ...s, colors: [...s.colors, color], hidden: [...s.hidden, false] }
 }
 
 export function removeColor(s: MeshState, index: number): MeshState {
+  const left = s.colors.length - 1
   return {
     ...s,
     colors: s.colors.filter((_, i) => i !== index),
     hidden: s.hidden.filter((_, i) => i !== index),
-    blobs: s.blobs.filter((b) => b.color !== index).map((b) => (b.color > index ? { ...b, color: b.color - 1 } : b)),
+    shapes: s.shapes.map((sh) =>
+      sh.color === index ? { ...sh, color: Math.floor(Math.random() * left) } : sh.color > index ? { ...sh, color: sh.color - 1 } : sh,
+    ),
   }
 }
 
@@ -192,7 +237,7 @@ export function defaultState(): MeshState {
   return {
     colors,
     hidden: colors.map(() => false),
-    blobs: blobsFor(colors.length),
+    shapes: makeShapes(2000, 1000, colors.length),
     ...DEFAULT_FILTERS,
     grainType: "svg",
     width: 2000,
@@ -202,10 +247,27 @@ export function defaultState(): MeshState {
   }
 }
 
-/** "Generate New": new palette and new composition. */
+/**
+ * "Generate New", as in the reference: another preset palette in shuffled order,
+ * random blur 30–80, grain 0–0.5, contrast and brightness 100–120, hue 0,
+ * and a new composition.
+ */
 export function generateNew(s: MeshState): MeshState {
-  const colors = Math.random() < 0.5 ? PALETTES[Math.floor(Math.random() * PALETTES.length)] : randomColors(Math.floor(rand(3, 6)))
-  return { ...s, colors, hidden: colors.map(() => false), blobs: blobsFor(colors.length) }
+  const current = JSON.stringify(s.colors)
+  const others = PALETTES.filter((p) => JSON.stringify(p) !== current)
+  const colors = shuffle(pick(others.length ? others : PALETTES))
+  const between = (a: number, b: number) => Math.round(a + Math.random() * (b - a))
+  return {
+    ...s,
+    colors,
+    hidden: colors.map(() => false),
+    shapes: makeShapes(s.width, s.height, colors.length),
+    blur: between(30, 80),
+    grain: between(0, 50) / 100,
+    contrast: between(100, 120),
+    brightness: between(100, 120),
+    hue: 0,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +280,7 @@ export function encodeState(s: MeshState): string {
   const c = {
     c: s.colors,
     hd: s.hidden.some(Boolean) ? s.hidden.map((h) => (h ? 1 : 0)) : undefined,
-    b: s.blobs.map((b) => [b.color, r3(b.x), r3(b.y), b.seed]),
+    p: s.shapes.map((sh) => [sh.color, ...sh.pts.map(r3)]),
     g: s.grain,
     gt: s.grainType,
     bl: s.blur,
@@ -237,11 +299,15 @@ export function decodeState(str: string): MeshState | null {
   try {
     const c = JSON.parse(atob(str.replace(/-/g, "+").replace(/_/g, "/")))
     const d = defaultState()
-    if (!Array.isArray(c.c) || !Array.isArray(c.b)) return null
+    if (!Array.isArray(c.c)) return null
+    const colors: string[] = c.c.slice(0, MAX_COLORS)
+    const shapes: Shape[] = Array.isArray(c.p)
+      ? (c.p as number[][]).filter((a) => a.length === 9).map(([color, ...pts]) => ({ id: uid(), color: Math.min(color, colors.length - 1), pts }))
+      : makeShapes(c.w ?? d.width, c.ht ?? d.height, colors.length) // links from the earlier blob version
     return {
-      colors: c.c.slice(0, MAX_COLORS),
+      colors,
       hidden: c.c.slice(0, MAX_COLORS).map((_: string, i: number) => Array.isArray(c.hd) && c.hd[i] === 1),
-      blobs: (c.b as [number, number, number, number][]).map(([color, x, y, seed]) => ({ id: uid(), color, x, y, seed })),
+      shapes,
       grain: c.g ?? d.grain,
       grainType: c.gt === "image" ? "image" : "svg",
       blur: c.bl ?? d.blur,

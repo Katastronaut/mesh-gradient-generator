@@ -41,6 +41,7 @@ import {
   addColor,
   randomColors,
   removeColor,
+  shuffleColors,
   withColors,
 } from "@/lib/mesh"
 import { buildSVG, download, rasterize } from "@/lib/render"
@@ -250,7 +251,7 @@ function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
               </div>
             </PopoverContent>
           </Popover>
-          <PanelIcon label="Randomize colors" onClick={() => set((s) => withColors(s, randomColors(s.colors.length)))}>
+          <PanelIcon label="Randomize colors" onClick={() => set((s) => shuffleColors(s))}>
             <Dices />
           </PanelIcon>
           <PanelIcon label="Add color" disabled={state.colors.length >= MAX_COLORS} onClick={() => set((s) => addColor(s, randomColors(1)[0]))}>

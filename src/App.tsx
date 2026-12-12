@@ -16,7 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHistory } from "@/hooks/use-history"
 import { useTheme } from "@/hooks/use-theme"
-import { MAX_COLORS, type MeshState, decodeState, defaultState, encodeState, generateNew, shuffleBlobs } from "@/lib/mesh"
+import { MAX_COLORS, type MeshState, decodeState, defaultState, encodeState, generateNew, moveShape, shapeCenter, shuffleShapes } from "@/lib/mesh"
 import { buildSVG, download, rasterize } from "@/lib/render"
 
 const STORAGE_KEY = "mesh-gradient-generator:state"
@@ -102,9 +102,9 @@ export default function App() {
           scale={scale}
           onFitScale={setFitScale}
           zoomBy={zoomBy}
-          onRandom={() => set((s) => shuffleBlobs(s))}
+          onRandom={() => set((s) => shuffleShapes(s))}
           onDragStart={checkpoint}
-          onMove={(id, x, y) => set((s) => ({ ...s, blobs: s.blobs.map((b) => (b.id === id ? { ...b, x, y } : b)) }), false)}
+          onMove={(id, x, y) => set((s) => ({ ...s, shapes: s.shapes.map((sh) => (sh.id === id ? moveShape(sh, x, y) : sh)) }), false)}
         />
         <div className="h-[46dvh] shrink-0 p-3 pt-0 md:h-auto md:w-[284px] md:pt-3 md:pl-0">
           <PropertiesPanel
@@ -378,8 +378,8 @@ function Workspace({
     target.setPointerCapture(e.pointerId)
     const move = (ev: PointerEvent) => {
       const r = canvasRef.current!.getBoundingClientRect()
-      const x = Math.min(1.5, Math.max(-0.5, (ev.clientX - r.left) / r.width))
-      const y = Math.min(1.5, Math.max(-0.5, (ev.clientY - r.top) / r.height))
+      const x = Math.min(2, Math.max(-1, (ev.clientX - r.left) / r.width))
+      const y = Math.min(2, Math.max(-1, (ev.clientY - r.top) / r.height))
       onMove(id, x, y)
     }
     const up = () => {
@@ -406,14 +406,14 @@ function Workspace({
           </div>
           {adjust && (
             <div className="pointer-events-none absolute inset-3">
-              {state.blobs.map((b) => (
+              {state.shapes.map((b) => (
                 <button
                   key={b.id}
                   type="button"
                   aria-label="Move color point"
                   onPointerDown={(e) => startDrag(e, b.id)}
                   className="pointer-events-auto absolute size-5 -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none rounded-full border-[3px] border-white shadow-[0_1px_6px_rgba(0,0,0,0.35)] active:cursor-grabbing"
-                  style={{ left: `${b.x * 100}%`, top: `${b.y * 100}%`, background: state.colors[b.color], opacity: state.hidden[b.color] ? 0.35 : 1 }}
+                  style={{ left: `${shapeCenter(b).x * 100}%`, top: `${shapeCenter(b).y * 100}%`, background: state.colors[b.color], opacity: state.hidden[b.color] ? 0.35 : 1 }}
                 />
               ))}
             </div>
