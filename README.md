@@ -18,7 +18,10 @@ Built to match the workflow of the MagicPattern mesh gradient tool, minus the lo
 - **Filters**: grain (type *Noise Image* or *SVG Filter*), blur, contrast, brightness, hue (with 0/15/30/45/60/90° shortcuts), reset
 - **Canvas size**: social-media size presets (Facebook, Instagram, YouTube, X, LinkedIn, wallpapers), width/height with aspect lock, scale 0.5x/1x/2x, 15 ratios, vertical/horizontal orientation
 - **Export** as PNG, JPG or SVG at any size, **no watermark and no login**
-- Undo/redo, zoom, light/dark theme, autosave in the browser, share link in the URL
+- Figma-style properties panel (Design · Canvas · Layout · Fill · Effects · Export): drag a field label to scrub its value, arrow keys step (Shift ×10)
+- **Random** button under the canvas shuffles the color positions
+- Zoom with **⌘ / ⇧ + scroll wheel** (or pinch), or from the zoom menu in the panel
+- Undo/redo, light/dark theme, autosave in the browser, share link in the URL
 
 ## Tech
 

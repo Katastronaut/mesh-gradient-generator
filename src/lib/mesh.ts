@@ -15,6 +15,7 @@ export type GrainType = "svg" | "image"
 
 export type MeshState = {
   colors: string[] // #rrggbb or #rrggbbaa
+  hidden: boolean[] // per colour, toggled with the eye icon
   blobs: Blob[]
   grain: number // 0 … 1
   grainType: GrainType
@@ -167,18 +168,19 @@ export function withColors(s: MeshState, colors: string[]): MeshState {
   for (let c = 0; c < colors.length; c++) {
     while (blobs.filter((b) => b.color === c).length < BLOBS_PER_COLOR) blobs.push(blobFor(c))
   }
-  return { ...s, colors, blobs }
+  return { ...s, colors, hidden: colors.map((_, i) => s.hidden[i] ?? false), blobs }
 }
 
 export function addColor(s: MeshState, color: string): MeshState {
   const c = s.colors.length
-  return { ...s, colors: [...s.colors, color], blobs: [...s.blobs, ...Array.from({ length: BLOBS_PER_COLOR }, () => blobFor(c))] }
+  return { ...s, colors: [...s.colors, color], hidden: [...s.hidden, false], blobs: [...s.blobs, ...Array.from({ length: BLOBS_PER_COLOR }, () => blobFor(c))] }
 }
 
 export function removeColor(s: MeshState, index: number): MeshState {
   return {
     ...s,
     colors: s.colors.filter((_, i) => i !== index),
+    hidden: s.hidden.filter((_, i) => i !== index),
     blobs: s.blobs.filter((b) => b.color !== index).map((b) => (b.color > index ? { ...b, color: b.color - 1 } : b)),
   }
 }
@@ -189,6 +191,7 @@ export function defaultState(): MeshState {
   const colors = PALETTES[0]
   return {
     colors,
+    hidden: colors.map(() => false),
     blobs: blobsFor(colors.length),
     ...DEFAULT_FILTERS,
     grainType: "svg",
@@ -202,7 +205,7 @@ export function defaultState(): MeshState {
 /** "Generate New": new palette and new composition. */
 export function generateNew(s: MeshState): MeshState {
   const colors = Math.random() < 0.5 ? PALETTES[Math.floor(Math.random() * PALETTES.length)] : randomColors(Math.floor(rand(3, 6)))
-  return { ...s, colors, blobs: blobsFor(colors.length) }
+  return { ...s, colors, hidden: colors.map(() => false), blobs: blobsFor(colors.length) }
 }
 
 // ---------------------------------------------------------------------------
@@ -214,6 +217,7 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000
 export function encodeState(s: MeshState): string {
   const c = {
     c: s.colors,
+    hd: s.hidden.some(Boolean) ? s.hidden.map((h) => (h ? 1 : 0)) : undefined,
     b: s.blobs.map((b) => [b.color, r3(b.x), r3(b.y), b.seed]),
     g: s.grain,
     gt: s.grainType,
@@ -236,6 +240,7 @@ export function decodeState(str: string): MeshState | null {
     if (!Array.isArray(c.c) || !Array.isArray(c.b)) return null
     return {
       colors: c.c.slice(0, MAX_COLORS),
+      hidden: c.c.slice(0, MAX_COLORS).map((_: string, i: number) => Array.isArray(c.hd) && c.hd[i] === 1),
       blobs: (c.b as [number, number, number, number][]).map(([color, x, y, seed]) => ({ id: uid(), color, x, y, seed })),
       grain: c.g ?? d.grain,
       grainType: c.gt === "image" ? "image" : "svg",

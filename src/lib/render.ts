@@ -73,7 +73,7 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
   const id = (n: string) => `${idPrefix}-${n}`
 
   const blobs = s.blobs
-    .filter((b) => s.colors[b.color])
+    .filter((b) => s.colors[b.color] && !s.hidden[b.color])
     .map((b) => `<path d="${blobPath(b.x * w, b.y * h, R, b.seed)}" ${paint(s.colors[b.color])}/>`)
     .join("")
 
@@ -117,7 +117,7 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
     `<g clip-path="url(#${id("clip")})">`,
     `<g${adjust ? ` filter="url(#${id("adjust")})"` : ""}>`,
     `<g filter="url(#${id("blur")})">`,
-    `<rect x="${-pad}" y="${-pad}" width="${w + pad * 2}" height="${h + pad * 2}" ${paint(s.colors[0] ?? "#ffffff")}/>`,
+    `<rect x="${-pad}" y="${-pad}" width="${w + pad * 2}" height="${h + pad * 2}" ${paint(s.colors.find((_, i) => !s.hidden[i]) ?? "#ffffff")}/>`,
     blobs,
     `</g>`,
     `</g>`,
