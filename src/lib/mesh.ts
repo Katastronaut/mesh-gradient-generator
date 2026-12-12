@@ -13,7 +13,7 @@ export type Shape = {
   pts: number[]
 }
 
-export type GrainType = "svg" | "image"
+export type GrainType = "svg" | "image" | "soft"
 
 export type MeshState = {
   colors: string[] // #rrggbb or #rrggbbaa
@@ -119,6 +119,13 @@ export const PALETTES: string[][] = [
   ["#cdb4db", "#ffc8dd", "#ffafcc", "#bde0fe", "#a2d2ff"],
   ["#264653", "#2a9d8f", "#e9c46a", "#f4a261", "#e76f51"],
   ["#fdf0d5", "#c1121f", "#780000", "#003049", "#669bbc"],
+  // close-hue sets: soft single-family gradients
+  ["#b99df4", "#968cf5", "#556aef", "#276aef"],
+  ["#fd9890", "#fd8664", "#fd7438", "#fd630d"],
+  ["#bd86e3", "#a769d4", "#cd6693", "#f86a39"],
+  ["#fecdd3", "#fda4af", "#fb7185", "#f9a8d4"],
+  ["#a7f3d0", "#5eead4", "#2dd4bf", "#38bdf8"],
+  ["#fde68a", "#fbbf24", "#fb923c", "#f87171"],
 ]
 
 // ---------------------------------------------------------------------------
@@ -164,21 +171,34 @@ export function shuffle<T>(a: T[]): T[] {
 }
 
 /**
- * The reference tool's composition: six quadrilaterals on a 3 × 3 offset grid.
- * Each one gets a square-ish bounding box (min(w,h) … 0.8·max(w,h)), jittered by
- * ±10 % of that maximum, with one corner on every side of the box.
+ * Composition based on the reference tool: six quadrilaterals on a 3 × 3 offset
+ * grid, each with one corner on every side of its bounding box. Compared with the
+ * reference, positions are jittered more (±20 % instead of ±10 %), boxes range
+ * from 0.6·min(w,h) to 0.8·max(w,h), and in about a third of the layouts the top
+ * shape becomes a smaller focal glow near the middle, so centred and off-centre
+ * compositions come up too.
  */
 export function makeShapes(w: number, h: number, colorCount: number, count = SHAPE_COUNT): Shape[] {
   const max = Math.round(0.8 * Math.max(w, h))
-  const min = Math.round(Math.min(w, h))
-  const j = 0.1 * max
+  const minSide = Math.min(w, h)
+  const min = Math.round(0.6 * minSide)
+  const j = 0.2 * max
+  const focal = Math.random() < 0.35
   return Array.from({ length: count }, (_, i) => {
-    const row = -0.2 + Math.floor(i / 2) / 2
-    const col = -0.2 + (i % 3) / 3
-    const x = Math.round(randomInt(col * w - j, col * w + j))
-    const y = Math.round(randomInt(row * h - j, row * h + j))
-    const bw = randomInt(min, max)
-    const bh = bw + randomInt(-j, j)
+    let x: number, y: number, bw: number, bh: number
+    if (focal && i === count - 1) {
+      bw = randomInt(Math.round(0.45 * minSide), Math.round(0.75 * minSide))
+      bh = Math.round(bw * rand(0.8, 1.2))
+      x = Math.round(rand(0.3, 0.7) * w - bw / 2)
+      y = Math.round(rand(0.3, 0.7) * h - bh / 2)
+    } else {
+      const row = -0.2 + Math.floor(i / 2) / 2
+      const col = -0.2 + (i % 3) / 3
+      x = Math.round(randomInt(col * w - j, col * w + j))
+      y = Math.round(randomInt(row * h - j, row * h + j))
+      bw = randomInt(min, max)
+      bh = bw + randomInt(-j / 2, j / 2)
+    }
     const px = [randomInt(x, x + bw), y, x, randomInt(y, y + bh), randomInt(x, x + bw), y + bh, x + bw, randomInt(y, y + bh)]
     return { id: uid(), color: Math.floor(Math.random() * colorCount), pts: px.map((v, k) => v / (k % 2 ? h : w)) }
   })
@@ -309,7 +329,7 @@ export function decodeState(str: string): MeshState | null {
       hidden: c.c.slice(0, MAX_COLORS).map((_: string, i: number) => Array.isArray(c.hd) && c.hd[i] === 1),
       shapes,
       grain: c.g ?? d.grain,
-      grainType: c.gt === "image" ? "image" : "svg",
+      grainType: c.gt === "image" || c.gt === "soft" ? c.gt : "svg",
       blur: c.bl ?? d.blur,
       contrast: c.ct ?? d.contrast,
       brightness: c.br ?? d.brightness,

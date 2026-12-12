@@ -20,6 +20,17 @@ function paint(hex: string) {
   return `fill="#${h.slice(0, 6)}"`
 }
 
+/**
+ * "Soft Noise" grain: fine film-like luminance noise (≈2–3 px grains at 1080 px)
+ * blended with overlay. At grain 0.1 it adds a standard deviation of about 1.5
+ * levels: the faint texture of soft editorial gradients.
+ */
+const SOFT_FREQ = 0.45
+const SOFT_BLUR = 0.8
+const SOFT_OPACITY = 0.35
+// grey = R noise stretched ×4 around 0.5, alpha 1
+const SOFT_MATRIX = "4 0 0 0 -1.5 4 0 0 0 -1.5 4 0 0 0 -1.5 0 0 0 0 1"
+
 let noiseUrl: string | null = null
 /**
  * "Noise Image" grain tile: 145 px, ~40 % transparent, the rest mid-grey specks
@@ -73,6 +84,7 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
   const c = s.contrast / 100
   const transfer = (attrs: string) => `<feComponentTransfer><feFuncR type="linear" ${attrs}/><feFuncG type="linear" ${attrs}/><feFuncB type="linear" ${attrs}/></feComponentTransfer>`
   const tile = f(0.02 * w + 0.2 * s.grain * w)
+  const u = Math.max(w, h) / 1080 // soft grain scales with the canvas, like the image tile
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${outW}" height="${outH}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`,
@@ -85,6 +97,7 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
     `</g></g></g></g>`,
     hasGrain && s.grainType === "svg" ? `<rect width="${w}" height="${h}" fill="#fff" filter="url(#${id("noise")})"/>` : "",
     hasGrain && s.grainType === "image" ? `<rect width="${w}" height="${h}" fill="url(#${id("noise-tile")})" style="mix-blend-mode:color-burn"/>` : "",
+    hasGrain && s.grainType === "soft" ? `<rect width="${w}" height="${h}" fill="#808080" filter="url(#${id("soft")})" style="mix-blend-mode:overlay" opacity="${f(SOFT_OPACITY * s.grain)}"/>` : "",
     `<defs>`,
     hasBright ? `<filter id="${id("brightness")}">${transfer(`slope="${f(b)}"`)}</filter>` : "",
     hasContrast ? `<filter id="${id("contrast")}">${transfer(`slope="${f(c)}" intercept="${f(0.5 - 0.5 * c)}"`)}</filter>` : "",
@@ -95,6 +108,13 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
         `<feSpecularLighting surfaceScale="10" specularConstant="${f(0.01 + 1.2 * s.grain)}" specularExponent="20" lighting-color="#fff" x="0" y="0" width="${w}" height="${h}" in="turbulence" result="specularLighting">` +
         `<feDistantLight azimuth="3" elevation="100"/>` +
         `</feSpecularLighting></filter>`
+      : "",
+    hasGrain && s.grainType === "soft"
+      ? `<filter id="${id("soft")}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+        `<feTurbulence type="fractalNoise" baseFrequency="${f(SOFT_FREQ / u)}" numOctaves="2" seed="7" stitchTiles="noStitch" result="n"/>` +
+        // grey noise centred on 50 %: overlay leaves the colours' average untouched
+        `<feColorMatrix type="matrix" values="${SOFT_MATRIX}"/>` +
+        `<feGaussianBlur stdDeviation="${f(SOFT_BLUR * u)}"/></filter>`
       : "",
     hasGrain && s.grainType === "image"
       ? `<pattern id="${id("noise-tile")}" x="0" y="0" width="${tile}" height="${tile}" patternUnits="userSpaceOnUse"><image href="${noiseImage()}" xlink:href="${noiseImage()}" width="${tile}" height="${tile}"/></pattern>`

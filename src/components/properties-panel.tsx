@@ -397,7 +397,7 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
         <NumberField prefix="Hue" title="Hue – drag to adjust" value={Math.round(state.hue)} min={0} max={360} unit="°" onScrubStart={checkpoint} onChange={(v, r) => patch({ hue: v }, r)} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SelectButton>{state.grainType === "svg" ? "SVG grain" : "Image grain"}</SelectButton>
+            <SelectButton>{{ svg: "SVG grain", image: "Image grain", soft: "Soft grain" }[state.grainType]}</SelectButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-44 text-xs">
             <DropdownMenuLabel className="text-[11px]">Grain type</DropdownMenuLabel>
@@ -406,6 +406,9 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => patch({ grainType: "svg" })}>
               SVG Filter {state.grainType === "svg" && <Check className="ml-auto" />}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => patch({ grainType: "soft" })}>
+              Soft Noise {state.grainType === "soft" && <Check className="ml-auto" />}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
