@@ -1,53 +1,125 @@
-import { useEffect, useState } from "react"
-import { HexColorPicker } from "react-colorful"
+import { useState } from "react"
+import { HexAlphaColorPicker } from "react-colorful"
+import { ChevronsUpDown, Pipette } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { cn } from "@/lib/utils"
 
 type Props = {
   color: string
   onChange: (color: string, record?: boolean) => void
-  onOpenChange?: (open: boolean) => void
-  className?: string
-  children?: React.ReactNode
 }
 
-const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
+type RGBA = { r: number; g: number; b: number; a: number }
 
-export function ColorPicker({ color, onChange, onOpenChange, className, children }: Props) {
-  const [text, setText] = useState(color)
-  useEffect(() => setText(color), [color])
+function toRgba(hex: string): RGBA {
+  const h = hex.replace("#", "")
+  const n = parseInt(h.slice(0, 6), 16)
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: h.length === 8 ? +(parseInt(h.slice(6), 16) / 255).toFixed(2) : 1 }
+}
+
+function toHex({ r, g, b, a }: RGBA) {
+  const x = (v: number) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")
+  return `#${x(r)}${x(g)}${x(b)}${a < 1 ? x(a * 255) : ""}`
+}
+
+function mix(hex: string, target: number, t: number) {
+  const c = toRgba(hex)
+  return toHex({ r: c.r + (target - c.r) * t, g: c.g + (target - c.g) * t, b: c.b + (target - c.b) * t, a: 1 })
+}
+
+const STEPS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+
+type EyeDropperCtor = new () => { open: () => Promise<{ sRGBHex: string }> }
+
+export function ColorPickerPanel({ color, onChange }: Props) {
+  const [mode, setMode] = useState<"hex" | "rgba">("hex")
+  const [hexText, setHexText] = useState<string | null>(null)
+  const rgba = toRgba(color)
+  const EyeDropper = (window as unknown as { EyeDropper?: EyeDropperCtor }).EyeDropper
 
   return (
-    <Popover onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild>
-        {children ?? (
-          <button
-            type="button"
-            aria-label={`Pick color ${color}`}
-            className={cn("size-8 shrink-0 rounded-md border shadow-sm transition-transform hover:scale-105", className)}
-            style={{ background: color }}
+    <div className="w-60 space-y-3">
+      <HexAlphaColorPicker color={color} onChange={(c) => onChange(c, false)} className="mesh-color-picker" />
+
+      <div className="flex items-center gap-1.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="w-16 shrink-0 justify-between px-1.5 text-xs font-semibold uppercase"
+          onClick={() => setMode((m) => (m === "hex" ? "rgba" : "hex"))}
+        >
+          {mode} <ChevronsUpDown className="size-3" />
+        </Button>
+        {mode === "hex" ? (
+          <Input
+            className="h-7 font-mono text-xs uppercase"
+            spellCheck={false}
+            value={hexText ?? color.replace("#", "")}
+            onFocus={() => setHexText(color.replace("#", ""))}
+            onBlur={() => setHexText(null)}
+            onChange={(e) => {
+              const v = e.target.value.replace("#", "")
+              setHexText(v)
+              if (/^([0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) onChange(`#${v.toLowerCase()}`)
+            }}
           />
+        ) : (
+          (["r", "g", "b", "a"] as const).map((k) => (
+            <Input
+              key={k}
+              aria-label={k.toUpperCase()}
+              className="h-7 px-1 text-center font-mono text-xs"
+              type="number"
+              min={0}
+              max={k === "a" ? 1 : 255}
+              step={k === "a" ? 0.05 : 1}
+              value={rgba[k]}
+              onChange={(e) => onChange(toHex({ ...rgba, [k]: Number(e.target.value) }))}
+            />
+          ))
         )}
-      </PopoverTrigger>
-      <PopoverContent className="w-auto space-y-3 p-3" align="start">
-        <HexColorPicker color={color} onChange={(c) => onChange(c, false)} />
-        <Input
-          value={text}
-          spellCheck={false}
-          className="h-8 font-mono uppercase"
-          onChange={(e) => {
-            const v = e.target.value.startsWith("#") ? e.target.value : `#${e.target.value}`
-            setText(v)
-            if (HEX.test(v)) onChange(normalize(v))
-          }}
-        />
-      </PopoverContent>
-    </Popover>
+        {EyeDropper && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="shrink-0"
+            aria-label="Pick color from screen"
+            onClick={async () => {
+              try {
+                const res = await new EyeDropper().open()
+                onChange(res.sRGBHex.toLowerCase())
+              } catch {
+                /* cancelled */
+              }
+            }}
+          >
+            <Pipette />
+          </Button>
+        )}
+      </div>
+
+      <Swatches label="Tints" colors={STEPS.map((t) => mix(color, 255, t))} onPick={onChange} />
+      <Swatches label="Shades" colors={STEPS.map((t) => mix(color, 0, t))} onPick={onChange} />
+    </div>
   )
 }
 
-function normalize(v: string) {
-  if (v.length === 4) return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`.toLowerCase()
-  return v.toLowerCase()
+function Swatches({ label, colors, onPick }: { label: string; colors: string[]; onPick: (c: string) => void }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-xs text-muted-foreground">{label}:</p>
+      <div className="flex justify-between">
+        {colors.map((c) => (
+          <button
+            key={c}
+            type="button"
+            aria-label={c}
+            onClick={() => onPick(c)}
+            className="size-5 rounded-[5px] ring-1 ring-black/5 transition-transform hover:scale-110"
+            style={{ background: c }}
+          />
+        ))}
+      </div>
+    </div>
+  )
 }

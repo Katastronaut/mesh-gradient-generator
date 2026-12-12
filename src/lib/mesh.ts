@@ -1,62 +1,130 @@
-export type MeshPoint = {
+// ---------------------------------------------------------------------------
+// Data model
+// ---------------------------------------------------------------------------
+
+/** One blurred colour blob. Positions are relative to the canvas and may lie outside it (-0.4 … 1.4). */
+export type Blob = {
   id: string
-  x: number // 0..1
-  y: number // 0..1
-  color: string // #rrggbb
-  radius: number // 0.1..1.5 (relative to canvas height)
+  color: number // index into MeshState.colors
+  x: number
+  y: number
+  seed: number // drives the organic outline of the blob
 }
+
+export type GrainType = "svg" | "image"
 
 export type MeshState = {
-  background: string
-  points: MeshPoint[]
-  blur: number // 0..1  – softness of the colour transitions
-  warp: number // 0..1  – liquid distortion strength
-  warpScale: number // 0..1 – size of the distortion waves
-  grain: number // 0..1  – film grain / noise
-  seed: number
-  aspect: AspectKey
-  animate: boolean
-  speed: number // 0..1
+  colors: string[] // #rrggbb or #rrggbbaa
+  blobs: Blob[]
+  grain: number // 0 … 1
+  grainType: GrainType
+  blur: number // 0 … 100
+  contrast: number // 100 … 200
+  brightness: number // 100 … 200
+  hue: number // 0 … 360
+  width: number
+  height: number
+  lockRatio: boolean
+  scale: number // export multiplier: 0.5 | 1 | 2
 }
 
-export const ASPECTS = {
-  "16:9": { w: 16, h: 9, label: "16:9 · Desktop" },
-  "4:3": { w: 4, h: 3, label: "4:3 · Classic" },
-  "3:2": { w: 3, h: 2, label: "3:2 · Photo" },
-  "1:1": { w: 1, h: 1, label: "1:1 · Square" },
-  "4:5": { w: 4, h: 5, label: "4:5 · Instagram" },
-  "9:16": { w: 9, h: 16, label: "9:16 · Story / Phone" },
-  "21:9": { w: 21, h: 9, label: "21:9 · Ultrawide" },
-} as const
+export const MIN_COLORS = 2
+export const MAX_COLORS = 8
+export const BLOBS_PER_COLOR = 2
 
-export type AspectKey = keyof typeof ASPECTS
-
-export const MAX_POINTS = 12
-
-export type Palette = { name: string; background: string; colors: string[] }
-
-export const PALETTES: Palette[] = [
-  { name: "Aurora", background: "#0b1026", colors: ["#00f5d4", "#7b2ff7", "#f72585", "#4cc9f0", "#3a0ca3"] },
-  { name: "Peach Fuzz", background: "#ffe5d9", colors: ["#ffb4a2", "#e5989b", "#ffcdb2", "#b5838d", "#fec89a"] },
-  { name: "Lagoon", background: "#caf0f8", colors: ["#0077b6", "#00b4d8", "#90e0ef", "#48cae4", "#023e8a"] },
-  { name: "Sunset", background: "#ff9e00", colors: ["#ff0054", "#ff5400", "#ffbd00", "#9e0059", "#390099"] },
-  { name: "Mint Candy", background: "#f1fffa", colors: ["#a7f3d0", "#fbcfe8", "#c7d2fe", "#fde68a", "#99f6e4"] },
-  { name: "Nebula", background: "#10002b", colors: ["#240046", "#7b2cbf", "#c77dff", "#e0aaff", "#5a189a"] },
-  { name: "Citrus", background: "#fefae0", colors: ["#ccd5ae", "#e9edc9", "#faedcd", "#d4a373", "#f4a261"] },
-  { name: "Forest", background: "#081c15", colors: ["#1b4332", "#2d6a4f", "#52b788", "#95d5b2", "#40916c"] },
-  { name: "Cotton", background: "#fdf2f8", colors: ["#f9a8d4", "#a5b4fc", "#93c5fd", "#fcd34d", "#c4b5fd"] },
-  { name: "Ember", background: "#1a0000", colors: ["#9d0208", "#d00000", "#e85d04", "#faa307", "#370617"] },
-  { name: "Glacier", background: "#f8fafc", colors: ["#e0f2fe", "#bae6fd", "#c7d2fe", "#ddd6fe", "#a5f3fc"] },
-  { name: "Neon", background: "#000000", colors: ["#39ff14", "#ff00ff", "#00ffff", "#ffff00", "#ff3131"] },
-  { name: "Desert", background: "#edc9af", colors: ["#c08552", "#895737", "#f3e9dc", "#dab49d", "#5e3023"] },
-  { name: "Ocean Night", background: "#03045e", colors: ["#0096c7", "#48cae4", "#7209b7", "#023e8a", "#00b4d8"] },
-  { name: "Berry", background: "#2b0a3d", colors: ["#ff4d6d", "#c9184a", "#ff8fa3", "#590d22", "#a4133c"] },
-  { name: "Pastel Dream", background: "#fff1e6", colors: ["#cdb4db", "#ffc8dd", "#ffafcc", "#bde0fe", "#a2d2ff"] },
+export const RATIOS: [number, number][] = [
+  [1, 1], [2, 1], [3, 1], [3, 2], [4, 3], [7, 4], [8, 7], [16, 9],
+  [1, 2], [1, 3], [2, 3], [3, 4], [4, 7], [7, 8], [9, 16],
 ]
 
-export const uid = () => Math.random().toString(36).slice(2, 10)
+export const SIZE_PRESETS: { group: string; items: { name: string; w: number; h: number }[] }[] = [
+  {
+    group: "Facebook",
+    items: [
+      { name: "News Feed", w: 1200, h: 1200 },
+      { name: "Stories", w: 1080, h: 1920 },
+      { name: "Profile Picture", w: 720, h: 720 },
+      { name: "Cover Photo", w: 830, h: 312 },
+      { name: "Event Photo", w: 1336, h: 700 },
+      { name: "Group Photo", w: 640, h: 334 },
+      { name: "Open Graph", w: 1200, h: 630 },
+    ],
+  },
+  {
+    group: "Instagram",
+    items: [
+      { name: "Feed", w: 1200, h: 1200 },
+      { name: "Stories", w: 1080, h: 1920 },
+      { name: "Reels", w: 1080, h: 1920 },
+    ],
+  },
+  {
+    group: "YouTube",
+    items: [
+      { name: "Thumbnail", w: 1280, h: 720 },
+      { name: "Banner", w: 2560, h: 1440 },
+      { name: "Video (4K)", w: 3840, h: 2160 },
+    ],
+  },
+  {
+    group: "X / Twitter",
+    items: [
+      { name: "Image", w: 1200, h: 675 },
+      { name: "Cover Photo", w: 1500, h: 500 },
+      { name: "Open Graph", w: 1200, h: 630 },
+      { name: "Profile Picture", w: 720, h: 720 },
+    ],
+  },
+  {
+    group: "LinkedIn",
+    items: [
+      { name: "Feed", w: 1200, h: 1200 },
+      { name: "Cover Photo (Business)", w: 1128, h: 191 },
+      { name: "Cover Photo (Personal)", w: 1584, h: 396 },
+      { name: "Stories", w: 1080, h: 1920 },
+    ],
+  },
+  {
+    group: "Wallpaper",
+    items: [
+      { name: "Desktop Full HD", w: 1920, h: 1080 },
+      { name: "Desktop 4K", w: 3840, h: 2160 },
+      { name: "MacBook", w: 2880, h: 1800 },
+      { name: "iPhone", w: 1290, h: 2796 },
+    ],
+  },
+]
 
+export const PALETTES: string[][] = [
+  ["#ffffff", "#6903f9", "#ff15e5"],
+  ["#ffffff", "#5ef2c2", "#4fb6f5"],
+  ["#ffffff", "#e8394a", "#3b4ef0"],
+  ["#0b0b2b", "#7c3aed", "#ec4899", "#d8b4fe"],
+  ["#f5f5f4", "#f59e0b", "#ea580c", "#dc2626"],
+  ["#475569", "#94a3b8", "#cbd5e1", "#e2c9b0"],
+  ["#c4b5fd", "#bae6fd", "#bbf7d0", "#fef9c3"],
+  ["#f4d6a0", "#f6e7cb", "#fdf6ec", "#d6cfc7"],
+  ["#93a8c9", "#f2b28c", "#f7d9b5", "#fff8ee"],
+  ["#d9c8c0", "#9aa7a6", "#5f7b85", "#2e4a5a"],
+  ["#ffd6e0", "#ffb3c6", "#ff8fab", "#fb6f92"],
+  ["#03045e", "#0077b6", "#00b4d8", "#90e0ef"],
+  ["#10002b", "#5a189a", "#9d4edd", "#e0aaff"],
+  ["#081c15", "#2d6a4f", "#52b788", "#b7e4c7"],
+  ["#ff0054", "#ff5400", "#ffbd00", "#390099"],
+  ["#fefae0", "#ccd5ae", "#e9edc9", "#d4a373"],
+  ["#000000", "#39ff14", "#ff00ff", "#00ffff"],
+  ["#cdb4db", "#ffc8dd", "#ffafcc", "#bde0fe", "#a2d2ff"],
+  ["#264653", "#2a9d8f", "#e9c46a", "#f4a261", "#e76f51"],
+  ["#fdf0d5", "#c1121f", "#780000", "#003049", "#669bbc"],
+]
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+export const uid = () => Math.random().toString(36).slice(2, 10)
 const rand = (min: number, max: number) => min + Math.random() * (max - min)
+const randSeed = () => Math.floor(Math.random() * 1e6)
 
 export function hslToHex(h: number, s: number, l: number) {
   s /= 100
@@ -71,121 +139,116 @@ export function hslToHex(h: number, s: number, l: number) {
   return `#${hex(f(0))}${hex(f(8))}${hex(f(4))}`
 }
 
-/** Generates a harmonious random palette (analogous / triadic / complementary). */
-export function randomPalette(count = 5): { background: string; colors: string[] } {
+/** A harmonious random palette with `count` colours. */
+export function randomColors(count: number): string[] {
   const base = rand(0, 360)
-  const modes = [
-    [0, 25, 50, -25, -50],
-    [0, 120, 240, 30, 150],
-    [0, 180, 30, 210, -30],
-    [0, 60, 120, 180, 240],
-  ]
-  const offsets = modes[Math.floor(Math.random() * modes.length)]
-  const dark = Math.random() < 0.35
-  const colors = Array.from({ length: count }, (_, i) =>
-    hslToHex((base + offsets[i % offsets.length] + rand(-10, 10) + 360) % 360, rand(60, 95), dark ? rand(35, 65) : rand(55, 80))
-  )
-  const background = dark ? hslToHex(base, rand(30, 60), rand(5, 14)) : hslToHex(base, rand(40, 90), rand(88, 96))
-  return { background, colors }
+  const spread = [0, 30, 60, 180, 210, 120, 240, 90][Math.floor(rand(0, 4))]
+  return Array.from({ length: count }, (_, i) => {
+    const h = (base + (i % 2 ? spread : 0) + i * rand(12, 40)) % 360
+    return i === 0 && Math.random() < 0.5 ? hslToHex(h, rand(20, 60), rand(90, 98)) : hslToHex(h, rand(65, 100), rand(45, 72))
+  })
 }
 
-export function randomPoints(colors: string[]): MeshPoint[] {
-  return colors.map((color) => ({
-    id: uid(),
-    x: rand(0.05, 0.95),
-    y: rand(0.05, 0.95),
-    color,
-    radius: rand(0.45, 0.85),
-  }))
+function blobFor(color: number): Blob {
+  return { id: uid(), color, x: rand(-0.2, 1.2), y: rand(-0.2, 1.2), seed: randSeed() }
 }
 
-export function applyPalette(state: MeshState, palette: { background: string; colors: string[] }): MeshState {
-  const colors = palette.colors
-  let points = state.points.map((p, i) => ({ ...p, color: colors[i % colors.length] }))
-  if (points.length === 0) points = randomPoints(colors)
-  return { ...state, background: palette.background, points }
+export function blobsFor(colorCount: number): Blob[] {
+  const out: Blob[] = []
+  for (let c = 0; c < colorCount; c++) for (let i = 0; i < BLOBS_PER_COLOR; i++) out.push(blobFor(c))
+  return out
 }
+
+export const shuffleBlobs = (s: MeshState): MeshState => ({ ...s, blobs: blobsFor(s.colors.length) })
+
+export function withColors(s: MeshState, colors: string[]): MeshState {
+  // keep existing blob positions where possible
+  const blobs = s.blobs.filter((b) => b.color < colors.length)
+  for (let c = 0; c < colors.length; c++) {
+    while (blobs.filter((b) => b.color === c).length < BLOBS_PER_COLOR) blobs.push(blobFor(c))
+  }
+  return { ...s, colors, blobs }
+}
+
+export function addColor(s: MeshState, color: string): MeshState {
+  const c = s.colors.length
+  return { ...s, colors: [...s.colors, color], blobs: [...s.blobs, ...Array.from({ length: BLOBS_PER_COLOR }, () => blobFor(c))] }
+}
+
+export function removeColor(s: MeshState, index: number): MeshState {
+  return {
+    ...s,
+    colors: s.colors.filter((_, i) => i !== index),
+    blobs: s.blobs.filter((b) => b.color !== index).map((b) => (b.color > index ? { ...b, color: b.color - 1 } : b)),
+  }
+}
+
+export const DEFAULT_FILTERS = { grain: 0.3, blur: 50, contrast: 100, brightness: 100, hue: 0 }
 
 export function defaultState(): MeshState {
-  const p = PALETTES[0]
+  const colors = PALETTES[0]
   return {
-    background: p.background,
-    points: [
-      { id: uid(), x: 0.12, y: 0.18, color: p.colors[0], radius: 0.7 },
-      { id: uid(), x: 0.85, y: 0.12, color: p.colors[1], radius: 0.75 },
-      { id: uid(), x: 0.55, y: 0.55, color: p.colors[2], radius: 0.6 },
-      { id: uid(), x: 0.15, y: 0.9, color: p.colors[3], radius: 0.65 },
-      { id: uid(), x: 0.9, y: 0.88, color: p.colors[4], radius: 0.7 },
-    ],
-    blur: 0.6,
-    warp: 0.3,
-    warpScale: 0.35,
-    grain: 0.12,
-    seed: 42,
-    aspect: "16:9",
-    animate: false,
-    speed: 0.3,
+    colors,
+    blobs: blobsFor(colors.length),
+    ...DEFAULT_FILTERS,
+    grainType: "svg",
+    width: 2000,
+    height: 1000,
+    lockRatio: true,
+    scale: 1,
   }
 }
 
-export function generateRandom(prev: MeshState): MeshState {
-  const usePreset = Math.random() < 0.4
-  const pal = usePreset ? PALETTES[Math.floor(Math.random() * PALETTES.length)] : randomPalette(rand(4, 7) | 0)
-  return {
-    ...prev,
-    background: pal.background,
-    points: randomPoints(pal.colors),
-    blur: rand(0.4, 0.85),
-    warp: rand(0.1, 0.7),
-    warpScale: rand(0.2, 0.7),
-    seed: Math.floor(rand(0, 1000)),
-  }
+/** "Generate New": new palette and new composition. */
+export function generateNew(s: MeshState): MeshState {
+  const colors = Math.random() < 0.5 ? PALETTES[Math.floor(Math.random() * PALETTES.length)] : randomColors(Math.floor(rand(3, 6)))
+  return { ...s, colors, blobs: blobsFor(colors.length) }
 }
 
-// ---- share-link (de)serialisation ------------------------------------------
+// ---------------------------------------------------------------------------
+// Persistence (share link + autosave) – no account needed
+// ---------------------------------------------------------------------------
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000
 
 export function encodeState(s: MeshState): string {
-  const compact = {
-    b: s.background,
-    p: s.points.map((p) => [round(p.x), round(p.y), p.color, round(p.radius)]),
-    bl: round(s.blur),
-    w: round(s.warp),
-    ws: round(s.warpScale),
-    g: round(s.grain),
-    sd: s.seed,
-    a: s.aspect,
-    an: s.animate ? 1 : 0,
-    sp: round(s.speed),
+  const c = {
+    c: s.colors,
+    b: s.blobs.map((b) => [b.color, r3(b.x), r3(b.y), b.seed]),
+    g: s.grain,
+    gt: s.grainType,
+    bl: s.blur,
+    ct: s.contrast,
+    br: s.brightness,
+    h: s.hue,
+    w: s.width,
+    ht: s.height,
+    l: s.lockRatio ? 1 : 0,
+    sc: s.scale,
   }
-  return btoa(JSON.stringify(compact)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return btoa(JSON.stringify(c)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
 export function decodeState(str: string): MeshState | null {
   try {
-    const json = atob(str.replace(/-/g, "+").replace(/_/g, "/"))
-    const c = JSON.parse(json)
+    const c = JSON.parse(atob(str.replace(/-/g, "+").replace(/_/g, "/")))
     const d = defaultState()
+    if (!Array.isArray(c.c) || !Array.isArray(c.b)) return null
     return {
-      background: c.b ?? d.background,
-      points: (c.p as [number, number, string, number][]).slice(0, MAX_POINTS).map(([x, y, color, radius]) => ({
-        id: uid(),
-        x,
-        y,
-        color,
-        radius,
-      })),
-      blur: c.bl ?? d.blur,
-      warp: c.w ?? d.warp,
-      warpScale: c.ws ?? d.warpScale,
+      colors: c.c.slice(0, MAX_COLORS),
+      blobs: (c.b as [number, number, number, number][]).map(([color, x, y, seed]) => ({ id: uid(), color, x, y, seed })),
       grain: c.g ?? d.grain,
-      seed: c.sd ?? d.seed,
-      aspect: c.a in ASPECTS ? c.a : d.aspect,
-      animate: !!c.an,
-      speed: c.sp ?? d.speed,
+      grainType: c.gt === "image" ? "image" : "svg",
+      blur: c.bl ?? d.blur,
+      contrast: c.ct ?? d.contrast,
+      brightness: c.br ?? d.brightness,
+      hue: c.h ?? d.hue,
+      width: c.w ?? d.width,
+      height: c.ht ?? d.height,
+      lockRatio: c.l !== 0,
+      scale: c.sc ?? d.scale,
     }
   } catch {
     return null
   }
 }
-
-const round = (n: number) => Math.round(n * 1000) / 1000

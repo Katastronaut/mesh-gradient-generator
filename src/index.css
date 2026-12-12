@@ -128,3 +128,22 @@
     @apply font-sans;
     }
 }
+/* react-colorful – fit the shadcn look */
+.mesh-color-picker.react-colorful {
+  width: 100%;
+  height: 180px;
+  gap: 10px;
+}
+.mesh-color-picker .react-colorful__saturation {
+  border-radius: calc(var(--radius) * 0.8);
+  border-bottom: none;
+}
+.mesh-color-picker .react-colorful__hue,
+.mesh-color-picker .react-colorful__alpha {
+  height: 12px;
+  border-radius: 999px;
+}
+.mesh-color-picker .react-colorful__pointer {
+  width: 18px;
+  height: 18px;
+}
