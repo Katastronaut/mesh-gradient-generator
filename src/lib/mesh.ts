@@ -21,8 +21,8 @@ export type GrainType = "svg" | "image" | "soft"
  * mesh: the reference tool's pipeline – straight quadrilaterals, one shared blur.
  * flow: shader-like – curved shapes, each with its own edge softness, so crisp
  *       folds sit next to glows that span the canvas.
- * shader: a WebGL colour field – colour points blended in OKLab through a warped
- *       noise field, with optional swirl and lit relief (see shader.ts). Static.
+ * shader: a lit 3D surface rendered with WebGL – a plane folded by noisy waves,
+ *       the palette in bands along the folds (see shader.ts). Static.
  */
 export type RenderStyle = "mesh" | "flow" | "shader"
 
@@ -38,10 +38,13 @@ export type MeshState = {
   brightness: number // 100 … 200
   hue: number // 0 … 360
   // shader style only
-  warp: number // 0 … 100: how far the noise field bends the colours
-  swirl: number // 0 … 100: twist around the centre
-  detail: number // 0 … 100: noise frequency, from broad waves to fine ripples
-  relief: number // 0 … 100: 3D lighting of the folds
+  strength: number // 0 … 10: how much noise bends the waves
+  density: number // 0 … 5: size of the noise (higher = more, smaller bends)
+  frequency: number // 0 … 10: number of folds
+  amplitude: number // 0 … 3: height of the folds
+  angle: number // 0 … 360: direction of the folds
+  zoom: number // 20 … 300 %: camera distance
+  reflection: number // 0 … 100: sheen of the surface
   seed: number // noise seed, new on every Random
   width: number
   height: number
@@ -137,6 +140,7 @@ export const PALETTES: string[][] = [
   ["#cdb4db", "#ffc8dd", "#ffafcc", "#bde0fe", "#a2d2ff"],
   ["#264653", "#2a9d8f", "#e9c46a", "#f4a261", "#e76f51"],
   ["#fdf0d5", "#c1121f", "#780000", "#003049", "#669bbc"],
+  ["#ff5005", "#dbba95", "#d0bce1"],
   // close-hue sets: soft single-family gradients
   ["#b99df4", "#968cf5", "#556aef", "#276aef"],
   ["#fd9890", "#fd8664", "#fd7438", "#fd630d"],
@@ -276,7 +280,7 @@ export const composeShapes = (style: RenderStyle, w: number, h: number, colorCou
 
 export const newSeed = () => Math.floor(Math.random() * 990_000)
 
-export const DEFAULT_SHADER = { warp: 45, swirl: 20, detail: 30, relief: 25 }
+export const DEFAULT_SHADER = { strength: 4, density: 1.3, frequency: 5.5, amplitude: 1, angle: 50, zoom: 100, reflection: 10 }
 
 /** Centre of a shape's bounding box – where its handle sits in "Adjust color position". */
 export function shapeCenter(sh: Shape) {
@@ -351,7 +355,7 @@ export function defaultState(): MeshState {
  * random blur 30–80, grain 0–0.5, contrast and brightness 100–120, hue 0,
  * and a new composition. Flow style uses blur 70–100 (its shapes scale that
  * from 0.18× to 2×) and, with Soft Noise, a fine grain of 0.05–0.25. Shader
- * style also gets new warp, swirl, detail, relief and seed.
+ * style also gets new surface settings and seed.
  */
 export function generateNew(s: MeshState): MeshState {
   const current = JSON.stringify(s.colors)
@@ -366,7 +370,15 @@ export function generateNew(s: MeshState): MeshState {
     hidden: colors.map(() => false),
     shapes: composeShapes(s.style, s.width, s.height, colors.length),
     blur: s.style === "flow" ? between(70, 100) : s.style === "shader" ? between(35, 90) : between(30, 80),
-    ...(s.style === "shader" && { warp: between(15, 75), swirl: Math.random() < 0.4 ? 0 : between(10, 60), detail: between(10, 60), relief: Math.random() < 0.3 ? 0 : between(10, 70) }),
+    ...(s.style === "shader" && {
+      strength: between(15, 60) / 10,
+      density: between(6, 22) / 10,
+      frequency: between(25, 75) / 10,
+      amplitude: between(5, 18) / 10,
+      angle: between(0, 359),
+      zoom: between(70, 140),
+      reflection: between(0, 35),
+    }),
     seed: newSeed(),
     grain: s.grainType === "soft" ? between(5, 25) / 100 : between(0, 50) / 100,
     contrast: between(100, 120),
@@ -393,13 +405,20 @@ export function encodeState(s: MeshState): string {
     ct: s.contrast,
     br: s.brightness,
     h: s.hue,
-    ...(s.style === "shader" && { sw: s.warp, ss: s.swirl, sd: s.detail, sr: s.relief, se: s.seed }),
+    ...(s.style === "shader" && { s: [s.strength, s.density, s.frequency, s.amplitude, s.angle, s.zoom, s.reflection, s.seed] }),
     w: s.width,
     ht: s.height,
     l: s.lockRatio ? 1 : 0,
     sc: s.scale,
   }
   return btoa(JSON.stringify(c)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+const SHADER_KEYS = ["strength", "density", "frequency", "amplitude", "angle", "zoom", "reflection", "seed"] as const
+
+function shaderFrom(a: unknown, d: MeshState) {
+  const list = Array.isArray(a) ? a : []
+  return Object.fromEntries(SHADER_KEYS.map((k, i) => [k, typeof list[i] === "number" ? list[i] : d[k]])) as Pick<MeshState, (typeof SHADER_KEYS)[number]>
 }
 
 export function decodeState(str: string): MeshState | null {
@@ -424,11 +443,7 @@ export function decodeState(str: string): MeshState | null {
       contrast: c.ct ?? d.contrast,
       brightness: c.br ?? d.brightness,
       hue: c.h ?? d.hue,
-      warp: c.sw ?? d.warp,
-      swirl: c.ss ?? d.swirl,
-      detail: c.sd ?? d.detail,
-      relief: c.sr ?? d.relief,
-      seed: c.se ?? d.seed,
+      ...shaderFrom(c.s, d),
       width: c.w ?? d.width,
       height: c.ht ?? d.height,
       lockRatio: c.l !== 0,

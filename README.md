@@ -15,7 +15,7 @@ Built to match the workflow of the MagicPattern mesh gradient tool, minus the lo
   - **Randomize colors** and **Choose Palette** (20 presets)
   - **Adjust color position**: drag every color point on the canvas, even outside the canvas edges
   - Round shuffle button under the canvas for new positions
-- **Render styles**: *Flow* (curved shapes, crisp folds and wide glows), *Mesh* (angular shapes, one shared blur) and *Shader*: a WebGL color field (our own shader, no third-party gradient library) where the color points blend in OKLab through a warped noise field, with **Warp**, **Swirl**, **Detail** and **Relief** (3D lighting of the folds) controls and a new noise seed on every Random. Static, not animated.
+- **Render styles**: *Flow* (curved shapes, crisp folds and wide glows), *Mesh* (angular shapes, one shared blur) and *Shader*: a lit 3D surface rendered with WebGL (our own shader, no third-party gradient library). A plane is folded by noisy waves and seen through a perspective camera; the palette runs from the valleys to the crests. Controls: **Strength**, **Density**, **Frequency**, **Amplitude**, **Angle**, **Zoom** and **Gloss**, with a new noise seed on every Random. Static, not animated.
 - **Filters**: grain (type *Noise Image* or *SVG Filter*), blur, contrast, brightness, hue (with 0/15/30/45/60/90° shortcuts), reset
 - **Canvas size**: social-media size presets (Facebook, Instagram, YouTube, X, LinkedIn, wallpapers), width/height with aspect lock, scale 0.5x/1x/2x, 15 ratios, vertical/horizontal orientation
 - **Export** as PNG, JPG or SVG at any size, **no watermark and no login**

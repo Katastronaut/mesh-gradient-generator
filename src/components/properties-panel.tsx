@@ -320,40 +320,42 @@ function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
           )
         })}
       </div>
-      <button type="button" onClick={() => setAdjust(!adjust)} className="flex h-7 items-center gap-2 rounded-[5px] pr-2 hover:bg-muted/60">
-        <span
-          className={cn(
-            "flex size-3.5 items-center justify-center rounded-[3px] border",
-            adjust ? "border-[#0d99ff] bg-[#0d99ff] text-white" : "border-muted-foreground/50"
-          )}
-        >
-          {adjust && <Check className="size-3" strokeWidth={3} />}
-        </span>
-        Adjust color position
-      </button>
+      {state.style !== "shader" && (
+        <button type="button" onClick={() => setAdjust(!adjust)} className="flex h-7 items-center gap-2 rounded-[5px] pr-2 hover:bg-muted/60">
+          <span
+            className={cn(
+              "flex size-3.5 items-center justify-center rounded-[3px] border",
+              adjust ? "border-[#0d99ff] bg-[#0d99ff] text-white" : "border-muted-foreground/50"
+            )}
+          >
+            {adjust && <Check className="size-3" strokeWidth={3} />}
+          </span>
+          Adjust color position
+        </button>
+      )}
     </PanelSection>
   )
 }
 
 const STYLES: { value: RenderStyle; label: string; hint: string }[] = [
-  { value: "shader", label: "Shader", hint: "Warped color field with swirl and 3D relief" },
+  { value: "shader", label: "Shader", hint: "Folded 3D surface with light and sheen" },
   { value: "flow", label: "Flow", hint: "Curved shapes, crisp folds and wide glows" },
   { value: "mesh", label: "Mesh", hint: "Angular shapes, one shared blur" },
 ]
 
+type ShaderKey = keyof typeof DEFAULT_SHADER
+
+const SHADER_FIELDS: { key: ShaderKey; prefix: string; title: string; min: number; max: number; step: number; unit?: string }[] = [
+  { key: "strength", prefix: "Strength", title: "How much noise bends the waves", min: 0, max: 10, step: 0.1 },
+  { key: "density", prefix: "Density", title: "Noise size – higher gives more, smaller bends", min: 0, max: 5, step: 0.1 },
+  { key: "frequency", prefix: "Freq", title: "Number of folds", min: 0, max: 10, step: 0.1 },
+  { key: "amplitude", prefix: "Amp", title: "Height of the folds", min: 0, max: 3, step: 0.1 },
+  { key: "angle", prefix: "Angle", title: "Direction of the folds", min: 0, max: 360, step: 1, unit: "°" },
+  { key: "zoom", prefix: "Zoom", title: "Camera zoom", min: 20, max: 300, step: 1, unit: "%" },
+  { key: "reflection", prefix: "Gloss", title: "Reflection / sheen of the surface", min: 0, max: 100, step: 1, unit: "%" },
+]
+
 function ShaderSection({ state, patch, checkpoint }: Props) {
-  const field = (key: "warp" | "swirl" | "detail" | "relief", prefix: string, title: string) => (
-    <NumberField
-      prefix={prefix}
-      title={`${title} – drag to adjust`}
-      value={Math.round(state[key])}
-      min={0}
-      max={100}
-      unit="%"
-      onScrubStart={checkpoint}
-      onChange={(v, r) => patch({ [key]: v }, r)}
-    />
-  )
   return (
     <PanelSection
       title="Shader"
@@ -369,10 +371,20 @@ function ShaderSection({ state, patch, checkpoint }: Props) {
       }
     >
       <div className="grid grid-cols-2 items-center gap-2">
-        {field("warp", "Warp", "Warp")}
-        {field("swirl", "Swirl", "Swirl")}
-        {field("detail", "Detail", "Detail")}
-        {field("relief", "Relief", "Relief")}
+        {SHADER_FIELDS.map((f) => (
+          <NumberField
+            key={f.key}
+            prefix={f.prefix}
+            title={`${f.title} – drag to adjust`}
+            value={state[f.key]}
+            min={f.min}
+            max={f.max}
+            step={f.step}
+            unit={f.unit}
+            onScrubStart={checkpoint}
+            onChange={(v, r) => patch({ [f.key]: v }, r)}
+          />
+        ))}
       </div>
     </PanelSection>
   )
@@ -422,7 +434,9 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
           onScrubStart={checkpoint}
           onChange={(v, r) => patch({ grain: v / 100 }, r)}
         />
-        <NumberField prefix={shader ? "Soft" : "Blur"} title={shader ? "Softness of the color blend – drag to adjust" : "Blur – drag to adjust"} value={Math.round(state.blur)} min={0} max={100} unit="%" onScrubStart={checkpoint} onChange={(v, r) => patch({ blur: v }, r)} />
+        {!shader && (
+          <NumberField prefix="Blur" title="Blur – drag to adjust" value={Math.round(state.blur)} min={0} max={100} unit="%" onScrubStart={checkpoint} onChange={(v, r) => patch({ blur: v }, r)} />
+        )}
         <NumberField
           prefix="Contrast"
           title="Contrast – drag to adjust"
@@ -650,6 +664,7 @@ function NumberField({
   max,
   unit,
   title,
+  step = 1,
   onChange,
   onScrubStart,
 }: {
@@ -657,12 +672,14 @@ function NumberField({
   value: number
   min: number
   max: number
+  step?: number
   unit?: string
   title?: string
   onChange: (v: number, record?: boolean) => void
   onScrubStart?: () => void
 }) {
-  const clamp = (n: number) => Math.round(Math.min(max, Math.max(min, n)))
+  const decimals = step < 1 ? Math.ceil(-Math.log10(step)) : 0
+  const clamp = (n: number) => +(Math.round(Math.min(max, Math.max(min, n)) / step) * step).toFixed(decimals)
 
   const scrub = (e: React.PointerEvent<HTMLSpanElement>) => {
     e.preventDefault()
@@ -689,7 +706,7 @@ function NumberField({
         {prefix}
       </span>
       <TextInput
-        value={String(value)}
+        value={value.toFixed(decimals)}
         className="w-0 min-w-0 flex-1"
         aria-label={title ?? prefix}
         onCommit={(v) => {
@@ -699,7 +716,7 @@ function NumberField({
         onKeyDown={(e) => {
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault()
-            const d = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1)
+            const d = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1) * step
             onChange(clamp(value + d))
           }
         }}

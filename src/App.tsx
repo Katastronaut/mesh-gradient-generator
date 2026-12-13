@@ -445,7 +445,7 @@ function Workspace({
               dangerouslySetInnerHTML={{ __html: markup }}
             />
           </div>
-          {adjust && (
+          {adjust && state.style !== "shader" && (
             <div className="pointer-events-none absolute inset-3">
               {state.shapes.map((b) => (
                 <button
