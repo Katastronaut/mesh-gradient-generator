@@ -374,7 +374,7 @@ const SHADER_GROUPS: { title: string; fields: ShaderField[] }[] = [
   {
     title: "Camera",
     fields: [
-      { key: "distance", prefix: "Distance", title: "Camera distance", min: 0.5, max: 30, step: 0.1 },
+      { key: "distance", prefix: "Distance", title: "Camera distance", min: 0, max: 20, step: 0.1 },
       { key: "azimuth", prefix: "Azimuth", title: "Camera azimuth angle", min: 0, max: 360, step: 1, unit: "°" },
       { key: "polar", prefix: "Polar", title: "Camera polar angle", min: 0, max: 180, step: 1, unit: "°" },
     ],

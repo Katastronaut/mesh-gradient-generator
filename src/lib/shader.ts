@@ -21,15 +21,17 @@ import type { MeshState } from "./mesh"
 // filters, grain and every export work as for the other styles.
 // ---------------------------------------------------------------------------
 
-// the sheet reaches far past the picture, so it always fills the canvas
-const ROWS = 2000
-const HALF = 60
-const SIDE = 5 // the noise is sampled at x = ±5, the sheet's original sides
+// the 10 × 10 sheet has 192 rows; the same row spacing continues far past it,
+// so the sheet always fills the canvas
+const STEP = 10 / 192
+const ROWS = 2 * 1152 // 1152 rows each side of the centre → ±60
+const HALF = (ROWS / 2) * STEP
+const SIDE = 5 // the noise is sampled at x = ±5, the sheet's sides
 const FOV = 45
 const LIGHT = 1.2 * 0.8 // ambient light 1.2 on a surface that reflects 80 % diffusely
-// noise sampling scale and output scale (our noise ≈ ±1 at the extremes)
+// noise sampling scale and output scale
 const NOISE_SCALE = 0.43
-const NOISE_GAIN = 2 * 0.75
+const NOISE_GAIN = 0.75
 
 const VERT = `
 precision highp float;
@@ -63,44 +65,61 @@ void main() {
 }
 `
 
-// --- noise (3D gradient noise, own hash) ------------------------------------
+// --- noise: classic 3D Perlin noise (lattice hash (34x + 1)·x mod 289) ---------
 
-function hash3(x: number, y: number, z: number) {
-  let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1) ^ Math.imul(z, 0x1b873593)
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b)
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
-  return (h ^ (h >>> 16)) >>> 0
+// float32 maths, as on the GPU (the hash depends on float rounding)
+const f = Math.fround
+const SEVENTH = f(1 / 7)
+const INV289 = f(1 / 289)
+const mod289 = (x: number) => f(x - f(Math.floor(f(x * INV289)) * 289))
+const permute = (x: number) => mod289(f(f(f(x * 34) + 1) * x))
+const invSqrt = (r: number) => f(1.79284291400159 - f(0.85373472095314 * r))
+const fract = (x: number) => f(x - Math.floor(x))
+const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10)
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+/** Gradient of one lattice corner from its hash, roughly unit length. */
+function grad(h: number): V3 {
+  let gx = f(h * SEVENTH)
+  let gy = f(fract(f(Math.floor(gx) * SEVENTH)) - 0.5)
+  gx = fract(gx)
+  const gz = 0.5 - Math.abs(gx) - Math.abs(gy)
+  if (gz <= 0) {
+    gx -= (gx >= 0 ? 1 : 0) - 0.5
+    gy -= (gy >= 0 ? 1 : 0) - 0.5
+  }
+  const n = invSqrt(gx * gx + gy * gy + gz * gz)
+  return [gx * n, gy * n, gz * n]
 }
 
-// the 12 cube-edge directions
-const GRADS = [
-  [1, 1, 0], [-1, 1, 0], [1, -1, 0], [-1, -1, 0],
-  [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1],
-  [0, 1, 1], [0, -1, 1], [0, 1, -1], [0, -1, -1],
-]
-
-const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10)
-
+/** Classic Perlin noise, about −1…1. */
 function noise3(x: number, y: number, z: number) {
+  x = f(x)
+  y = f(y)
+  z = f(z)
   const X = Math.floor(x)
   const Y = Math.floor(y)
   const Z = Math.floor(z)
   const fx = x - X
   const fy = y - Y
   const fz = z - Z
+  const ix = [mod289(X), mod289(X + 1)]
+  const iy = [mod289(Y), mod289(Y + 1)]
+  const iz = [mod289(Z), mod289(Z + 1)]
   const corner = (i: number, j: number, k: number) => {
-    const g = GRADS[hash3(X + i, Y + j, Z + k) % 12]
+    const g = grad(permute(f(permute(f(permute(ix[i]) + iy[j])) + iz[k])))
     return g[0] * (fx - i) + g[1] * (fy - j) + g[2] * (fz - k)
   }
   const u = fade(fx)
   const v = fade(fy)
   const w = fade(fz)
-  const lerp = (a: number, b: number, t: number) => a + (b - a) * t
-  return lerp(
-    lerp(lerp(corner(0, 0, 0), corner(1, 0, 0), u), lerp(corner(0, 1, 0), corner(1, 1, 0), u), v),
-    lerp(lerp(corner(0, 0, 1), corner(1, 0, 1), u), lerp(corner(0, 1, 1), corner(1, 1, 1), u), v),
-    w,
-  )
+  const n =
+    lerp(
+      lerp(lerp(corner(0, 0, 0), corner(1, 0, 0), u), lerp(corner(0, 1, 0), corner(1, 1, 0), u), v),
+      lerp(lerp(corner(0, 0, 1), corner(1, 0, 1), u), lerp(corner(0, 1, 1), corner(1, 1, 1), u), v),
+      w,
+    )
+  return 2.2 * n
 }
 
 // --- maths (column-major 4 × 4, as WebGL expects) ----------------------------
@@ -248,7 +267,7 @@ export function shaderImage(s: MeshState, maxPx: number): string {
 
     const deg = Math.PI / 180
     const model = mul(translate(s.posX, s.posY, s.posZ), mul(rotX(s.rotX * deg), mul(rotY(s.rotY * deg), rotZ(s.rotZ * deg))))
-    const r = Math.max(0.1, s.distance)
+    const r = Math.max(0.001, s.distance)
     const th = s.azimuth * deg
     const ph = Math.min(179.9, Math.max(0.1, s.polar)) * deg
     const eye: V3 = [r * Math.sin(ph) * Math.sin(th), r * Math.cos(ph), r * Math.sin(ph) * Math.cos(th)]
@@ -259,7 +278,7 @@ export function shaderImage(s: MeshState, maxPx: number): string {
     const verts = new Float32Array((ROWS + 1) * 4 * 3)
     const push = (x: number, y: number) => NOISE_GAIN * noise3(NOISE_SCALE * x * s.density + s.time, NOISE_SCALE * y * s.density + s.time, s.time) * s.strength
     for (let r = 0; r <= ROWS; r++) {
-      const y = -HALF + (2 * HALF * r) / ROWS
+      const y = (r - ROWS / 2) * STEP
       const zl = push(-SIDE, y)
       const zr = push(SIDE, y)
       verts.set([-HALF, y, zl, -SIDE, y, zl, SIDE, y, zr, HALF, y, zr], r * 12)
