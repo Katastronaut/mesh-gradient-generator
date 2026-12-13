@@ -390,7 +390,7 @@ function ShaderSection({ state, patch, checkpoint }: Props) {
           <PanelIcon label="New variation" onClick={() => patch({ time: newTime() })}>
             <Dices />
           </PanelIcon>
-          <PanelIcon label="Reset shader" onClick={() => patch({ ...DEFAULT_SHADER })}>
+          <PanelIcon label="Reset shader" onClick={() => patch({ ...DEFAULT_SHADER, contrast: 100, brightness: 100, hue: 0 })}>
             <RefreshCcw />
           </PanelIcon>
         </>
@@ -516,7 +516,14 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
           <DropdownMenuContent align="start" className="w-60 text-xs">
             <DropdownMenuLabel className="text-[11px]">Render style</DropdownMenuLabel>
             {STYLES.map((st) => (
-              <DropdownMenuItem key={st.value} onClick={() => patch({ style: st.value, shapes: composeShapes(st.value, state.width, state.height, state.colors.length) })}>
+              <DropdownMenuItem key={st.value} onClick={() =>
+                  patch({
+                    style: st.value,
+                    shapes: composeShapes(st.value, state.width, state.height, state.colors.length),
+                    // the shader starts from its reference settings, with neutral filters
+                    ...(st.value === "shader" && st.value !== state.style && { ...DEFAULT_SHADER, contrast: 100, brightness: 100, hue: 0 }),
+                  })
+                }>
                 <div>
                   {st.label}
                   <div className="text-[11px] text-muted-foreground">{st.hint}</div>

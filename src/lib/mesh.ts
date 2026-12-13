@@ -174,6 +174,15 @@ export function hslToHex(h: number, s: number, l: number) {
   return `#${hex(f(0))}${hex(f(8))}${hex(f(4))}`
 }
 
+/** Relative luminance (0 … 1) of a #rrggbb colour. */
+export function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 /** A harmonious random palette with `count` colours. */
 export function randomColors(count: number): string[] {
   const base = rand(0, 360)
@@ -298,7 +307,7 @@ export const DEFAULT_SHADER = {
   polar: 90,
 }
 
-export const newTime = () => Math.round(Math.random() * 1000) / 10
+export const newTime = () => Math.round(Math.random() * 300) / 100
 
 /** Centre of a shape's bounding box – where its handle sits in "Adjust color position". */
 export function shapeCenter(sh: Shape) {
@@ -380,7 +389,13 @@ export function generateNew(s: MeshState): MeshState {
   // Flow and Shader favour close-hue palettes (the last six presets), which suit their soft folds
   const pool = s.style !== "mesh" && Math.random() < 0.6 ? PALETTES.slice(-6) : PALETTES
   const others = pool.filter((p) => JSON.stringify(p) !== current)
-  const colors = shuffle(pick(others.length ? others : pool))
+  let colors = shuffle(pick(others.length ? others : pool))
+  // shader: the third colour is pushed further towards its own lightness, so a near-white one
+  // there washes the picture out – put the darkest colour in that place instead
+  if (s.style === "shader" && colors.length >= 3 && luminance(colors[2]) > 0.8) {
+    const darkest = colors.reduce((d, c, i) => (luminance(c) < luminance(colors[d]) ? i : d), 0)
+    colors = colors.map((c, i) => (i === 2 ? colors[darkest] : i === darkest ? colors[2] : c))
+  }
   const between = (a: number, b: number) => Math.round(a + Math.random() * (b - a))
   return {
     ...s,
@@ -388,12 +403,8 @@ export function generateNew(s: MeshState): MeshState {
     hidden: colors.map(() => false),
     shapes: composeShapes(s.style, s.width, s.height, colors.length),
     blur: s.style === "flow" ? between(70, 100) : s.style === "shader" ? between(35, 90) : between(30, 80),
-    ...(s.style === "shader" && {
-      strength: between(10, 60) / 10,
-      density: between(5, 25) / 10,
-      time: newTime(),
-      rotZ: between(-90, 90),
-    }),
+    // shader: only a new variation, the shape settings stay as set
+    ...(s.style === "shader" && { time: newTime() }),
     grain: s.grainType === "soft" ? between(5, 25) / 100 : between(0, 50) / 100,
     contrast: s.style === "shader" ? 100 : between(100, 120),
     brightness: s.style === "shader" ? 100 : between(100, 120),
