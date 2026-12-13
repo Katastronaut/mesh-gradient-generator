@@ -1,30 +1,37 @@
 import { useCallback, useSyncExternalStore } from "react"
 
-export type Theme = "light" | "dark"
+/** The chosen theme; "system" follows the operating system's light / dark setting. */
+export type Theme = "light" | "dark" | "system"
 const KEY = "mesh-gradient-generator:theme"
 const listeners = new Set<() => void>()
+const media = () => matchMedia("(prefers-color-scheme: dark)")
 
-function current(): Theme {
-  return document.documentElement.classList.contains("dark") ? "dark" : "light"
+function stored(): Theme {
+  const t = localStorage.getItem(KEY)
+  return t === "light" || t === "dark" ? t : "system"
+}
+
+function apply(t: Theme) {
+  document.documentElement.classList.toggle("dark", t === "dark" || (t === "system" && media().matches))
 }
 
 export function initTheme() {
-  const stored = localStorage.getItem(KEY) as Theme | null
-  const theme = stored ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
-  document.documentElement.classList.toggle("dark", theme === "dark")
+  apply(stored())
+  // in "system" mode, follow the OS when it switches
+  media().addEventListener("change", () => {
+    if (stored() === "system") apply("system")
+  })
 }
 
 export function useTheme() {
-  const theme = useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb)
-      return () => listeners.delete(cb)
-    },
-    current
-  )
+  const theme = useSyncExternalStore((cb) => {
+    listeners.add(cb)
+    return () => listeners.delete(cb)
+  }, stored)
   const setTheme = useCallback((t: Theme) => {
-    localStorage.setItem(KEY, t)
-    document.documentElement.classList.toggle("dark", t === "dark")
+    if (t === "system") localStorage.removeItem(KEY)
+    else localStorage.setItem(KEY, t)
+    apply(t)
     listeners.forEach((l) => l())
   }, [])
   return { theme, setTheme }

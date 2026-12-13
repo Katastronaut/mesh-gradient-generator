@@ -1,9 +1,12 @@
+import { MAX_FOV, SHADER_DEFAULT_COLORS, SHADER_DEFAULTS, SHADER_MAX_COLORS, SHADER_MIN_COLORS, SHADER_SHAPES, type ShaderParams } from "./shader"
+import type { ShaderPreset } from "./shader-presets"
+
 // ---------------------------------------------------------------------------
 // Data model
 // ---------------------------------------------------------------------------
 
 /**
- * One blurred colour shape: a quadrilateral, exactly as in the reference tool.
+ * One blurred colour shape: a quadrilateral.
  * `pts` holds the four corners [x0, y0, … x3, y3] relative to the canvas size,
  * so the composition scales with the canvas (corners may lie far outside it).
  */
@@ -15,22 +18,25 @@ export type Shape = {
   soft: number
 }
 
-export type GrainType = "svg" | "image" | "soft"
-
 /**
- * mesh: the reference tool's pipeline – straight quadrilaterals, one shared blur.
+ * mesh: straight quadrilaterals, one shared blur.
  * flow: shader-like – curved shapes, each with its own edge softness, so crisp
  *       folds sit next to glows that span the canvas.
+ * shader: a 3D noise plane, sphere or water surface (see shader.ts), rendered as a still;
+ *       it uses 3–6 colours and the `shader` settings, not the shapes.
  */
-export type RenderStyle = "mesh" | "flow"
+export type RenderStyle = "mesh" | "flow" | "shader"
+
+
 
 export type MeshState = {
   colors: string[] // #rrggbb or #rrggbbaa
   hidden: boolean[] // per colour, toggled with the eye icon
   shapes: Shape[]
-  grain: number // 0 … 1
-  grainType: GrainType
+  grain: number // intensity, 0 … 1
+  grainSize: number // 0 … 100; 0 = the finest, per-pixel grain
   style: RenderStyle
+  shader: ShaderParams
   blur: number // 0 … 100
   contrast: number // 100 … 200
   brightness: number // 100 … 200
@@ -109,6 +115,7 @@ export const SIZE_PRESETS: { group: string; items: { name: string; w: number; h:
 ]
 
 export const PALETTES: string[][] = [
+  SHADER_DEFAULT_COLORS,
   ["#ffffff", "#6903f9", "#ff15e5"],
   ["#ffffff", "#5ef2c2", "#4fb6f5"],
   ["#ffffff", "#e8394a", "#3b4ef0"],
@@ -169,7 +176,6 @@ export function randomColors(count: number): string[] {
 }
 
 const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min
-const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)]
 
 export function shuffle<T>(a: T[]): T[] {
   const r = [...a]
@@ -181,9 +187,8 @@ export function shuffle<T>(a: T[]): T[] {
 }
 
 /**
- * Composition based on the reference tool: six quadrilaterals on a 3 × 3 offset
- * grid, each with one corner on every side of its bounding box. Compared with the
- * reference, positions are jittered more (±20 % instead of ±10 %), boxes range
+ * Composition: six quadrilaterals on a 3 × 3 offset grid, each with one corner on
+ * every side of its bounding box. Positions are jittered by ±20 %, boxes range
  * from 0.6·min(w,h) to 0.8·max(w,h), and in about a third of the layouts the top
  * shape becomes a smaller focal glow near the middle, so centred and off-centre
  * compositions come up too.
@@ -262,11 +267,57 @@ export function moveShape(sh: Shape, cx: number, cy: number): Shape {
   return { ...sh, pts: sh.pts.map((v, k) => v + (k % 2 ? dy : dx)) }
 }
 
-/** "Random" under the canvas: a new composition with the current colours. */
-export const shuffleShapes = (s: MeshState): MeshState => ({ ...s, shapes: composeShapes(s.style, s.width, s.height, s.colors.length) })
+/** Shader style: another frame of the noise (its "Movements" value, 0–100). */
+export const randomShaderTime = () => Math.round(Math.random() * 1000) / 10
+
+/** "Random" under the canvas: a new composition with the current colours (Shader: a new frame). */
+export const shuffleShapes = (s: MeshState): MeshState =>
+  s.style === "shader"
+    ? { ...s, shader: { ...s.shader, time: randomShaderTime() } }
+    : { ...s, shapes: composeShapes(s.style, s.width, s.height, s.colors.length) }
+
+/**
+ * Switches to the Shader style with its default look: three colours, default settings and
+ * neutral effects and no grain on top of the shader.
+ */
+export const toShaderStyle = (s: MeshState): MeshState => ({
+  ...s,
+  style: "shader",
+  colors: [...SHADER_DEFAULT_COLORS],
+  hidden: SHADER_DEFAULT_COLORS.map(() => false),
+  shader: { ...SHADER_DEFAULTS },
+  ...SHADER_FILTERS,
+  ...SHADER_GRAIN,
+})
+
+/**
+ * Switches the render style. Shader starts from its default look (see toShaderStyle); Mesh and
+ * Flow get a new composition for their shapes, and leaving the Shader style restores the
+ * default blur – the shader's own (usually 0) would leave the shapes sharp.
+ */
+export function withStyle(s: MeshState, style: RenderStyle): MeshState {
+  if (style === s.style) return s
+  if (style === "shader") return toShaderStyle(s)
+  return {
+    ...s,
+    style,
+    shapes: composeShapes(style, s.width, s.height, s.colors.length),
+    ...(s.style === "shader" ? { blur: DEFAULT_FILTERS.blur } : {}),
+  }
+}
+
+/** Applies a shader preset: its colours and all its settings; the effects stay as they are. */
+export const applyShaderPreset = (s: MeshState, p: ShaderPreset): MeshState => ({
+  ...s,
+  style: "shader",
+  colors: [...p.colors],
+  hidden: p.colors.map(() => false),
+  shader: { ...p.params },
+})
 
 /** New palette: shapes keep their colour slot; slots that no longer exist get a random colour. */
 export function withColors(s: MeshState, colors: string[]): MeshState {
+  if (s.style === "shader") colors = shaderList(colors)
   const shapes = s.shapes.map((sh) => (sh.color < colors.length ? sh : { ...sh, color: Math.floor(Math.random() * colors.length) }))
   return { ...s, colors, hidden: colors.map((_, i) => s.hidden[i] ?? false), shapes }
 }
@@ -277,9 +328,20 @@ export function shuffleColors(s: MeshState): MeshState {
   return { ...s, colors: order.map((i) => s.colors[i]), hidden: order.map((i) => s.hidden[i]) }
 }
 
-/** Like the reference, a new colour is not used by any shape until the next Random / Generate New. */
+/** 3–6 colours for the Shader style: extra ones are dropped, missing ones come from the defaults. */
+const shaderList = (colors: string[]) => {
+  const list = colors.slice(0, SHADER_MAX_COLORS)
+  while (list.length < SHADER_MIN_COLORS) list.push(SHADER_DEFAULT_COLORS[list.length])
+  return list
+}
+
+/**
+ * A new colour is not used by any shape until the next Random / Generate New. In the Shader
+ * style it becomes the last stop of the ramp: the wave / centre colour stays last.
+ */
 export function addColor(s: MeshState, color: string): MeshState {
-  return { ...s, colors: [...s.colors, color], hidden: [...s.hidden, false] }
+  const at = s.style === "shader" ? s.colors.length - 1 : s.colors.length
+  return { ...s, colors: s.colors.toSpliced(at, 0, color), hidden: s.hidden.toSpliced(at, 0, false) }
 }
 
 export function removeColor(s: MeshState, index: number): MeshState {
@@ -294,7 +356,12 @@ export function removeColor(s: MeshState, index: number): MeshState {
   }
 }
 
-export const DEFAULT_FILTERS = { grain: 0.3, blur: 50, contrast: 100, brightness: 100, hue: 0 }
+export const DEFAULT_FILTERS = { blur: 50, contrast: 100, brightness: 100, hue: 0 }
+/** Neutral effects of the Shader style: nothing on top of the rendered picture. */
+export const SHADER_FILTERS = { blur: 0, contrast: 100, brightness: 100, hue: 0 }
+/** Default grain: a light, fine noise overlay; none in the Shader style. */
+export const DEFAULT_GRAIN: Pick<MeshState, "grain" | "grainSize"> = { grain: 0.25, grainSize: 0 }
+export const SHADER_GRAIN = { ...DEFAULT_GRAIN, grain: 0 }
 
 export function defaultState(): MeshState {
   const colors = PALETTES[PALETTES.length - 6] // lilac → blue
@@ -303,10 +370,10 @@ export function defaultState(): MeshState {
     hidden: colors.map(() => false),
     shapes: makeFlowShapes(2000, 1000, colors.length),
     ...DEFAULT_FILTERS,
+    ...DEFAULT_GRAIN,
     blur: 85,
-    grain: 0.12,
-    grainType: "soft",
     style: "flow",
+    shader: { ...SHADER_DEFAULTS },
     width: 2000,
     height: 1000,
     lockRatio: true,
@@ -314,34 +381,8 @@ export function defaultState(): MeshState {
   }
 }
 
-/**
- * "Generate New", as in the reference: another preset palette in shuffled order,
- * random blur 30–80, grain 0–0.5, contrast and brightness 100–120, hue 0,
- * and a new composition. Flow style uses blur 70–100 (its shapes scale that
- * from 0.18× to 2×) and, with Soft Noise, a fine grain of 0.05–0.25.
- */
-export function generateNew(s: MeshState): MeshState {
-  const current = JSON.stringify(s.colors)
-  // Flow favours close-hue palettes (the last six presets), which suit its soft folds
-  const pool = s.style === "flow" && Math.random() < 0.6 ? PALETTES.slice(-6) : PALETTES
-  const others = pool.filter((p) => JSON.stringify(p) !== current)
-  const colors = shuffle(pick(others.length ? others : pool))
-  const between = (a: number, b: number) => Math.round(a + Math.random() * (b - a))
-  return {
-    ...s,
-    colors,
-    hidden: colors.map(() => false),
-    shapes: composeShapes(s.style, s.width, s.height, colors.length),
-    blur: s.style === "flow" ? between(70, 100) : between(30, 80),
-    grain: s.grainType === "soft" ? between(5, 25) / 100 : between(0, 50) / 100,
-    contrast: between(100, 120),
-    brightness: between(100, 120),
-    hue: 0,
-  }
-}
-
 // ---------------------------------------------------------------------------
-// Persistence (share link + autosave) – no account needed
+// Persistence (share link) – no account needed
 // ---------------------------------------------------------------------------
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000
@@ -352,8 +393,9 @@ export function encodeState(s: MeshState): string {
     hd: s.hidden.some(Boolean) ? s.hidden.map((h) => (h ? 1 : 0)) : undefined,
     p: s.shapes.map((sh) => [sh.color, ...sh.pts.map(r3), r3(sh.soft)]),
     st: s.style,
+    sh: s.shader,
     g: s.grain,
-    gt: s.grainType,
+    gs: s.grainSize,
     bl: s.blur,
     ct: s.contrast,
     br: s.brightness,
@@ -366,12 +408,27 @@ export function encodeState(s: MeshState): string {
   return btoa(JSON.stringify(c)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
+/** Only known, valid shader settings are taken from a link. */
+function readShader(v: unknown): Partial<ShaderParams> {
+  if (!v || typeof v !== "object") return {}
+  const o = v as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(SHADER_DEFAULTS) as (keyof ShaderParams)[]) {
+    const n = o[k]
+    if (typeof SHADER_DEFAULTS[k] === "number" && typeof n === "number" && Number.isFinite(n)) out[k] = n
+  }
+  if (SHADER_SHAPES.includes(o.shape as never)) out.shape = o.shape
+  const r = out as Partial<ShaderParams>
+  if (r.fov !== undefined) r.fov = Math.min(MAX_FOV, Math.max(10, r.fov))
+  return r
+}
+
 export function decodeState(str: string): MeshState | null {
   try {
     const c = JSON.parse(atob(str.replace(/-/g, "+").replace(/_/g, "/")))
     const d = defaultState()
     if (!Array.isArray(c.c)) return null
-    const colors: string[] = c.c.slice(0, MAX_COLORS)
+    const colors: string[] = c.st === "shader" ? shaderList(c.c) : c.c.slice(0, MAX_COLORS)
     const shapes: Shape[] = Array.isArray(c.p)
       ? (c.p as number[][])
           .filter((a) => a.length === 9 || a.length === 10)
@@ -379,11 +436,12 @@ export function decodeState(str: string): MeshState | null {
       : makeShapes(c.w ?? d.width, c.ht ?? d.height, colors.length) // links from the earlier blob version
     return {
       colors,
-      hidden: c.c.slice(0, MAX_COLORS).map((_: string, i: number) => Array.isArray(c.hd) && c.hd[i] === 1),
+      hidden: colors.map((_, i) => Array.isArray(c.hd) && c.hd[i] === 1),
       shapes,
       grain: c.g ?? d.grain,
-      grainType: c.gt === "image" || c.gt === "soft" ? c.gt : "svg",
-      style: c.st === "flow" ? "flow" : "mesh", // links from before the Flow style keep their look
+      grainSize: typeof c.gs === "number" && Number.isFinite(c.gs) ? Math.min(100, Math.max(0, c.gs)) : d.grainSize,
+      style: c.st === "flow" || c.st === "shader" ? c.st : "mesh", // links from before the Flow style keep their look
+      shader: { ...SHADER_DEFAULTS, ...readShader(c.sh) },
       blur: c.bl ?? d.blur,
       contrast: c.ct ?? d.contrast,
       brightness: c.br ?? d.brightness,

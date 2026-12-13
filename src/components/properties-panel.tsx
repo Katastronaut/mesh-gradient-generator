@@ -4,13 +4,13 @@ import {
   ChevronDown,
   CircleHelp,
   Dices,
-  Ellipsis,
   Eye,
   EyeOff,
   Grid2x2,
   Link2,
   Minus,
   Plus,
+  RectangleHorizontal,
   RectangleVertical,
   RefreshCcw,
   Unlink2,
@@ -32,7 +32,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   DEFAULT_FILTERS,
-  composeShapes,
+  DEFAULT_GRAIN,
+  SHADER_FILTERS,
+  SHADER_GRAIN,
   MAX_COLORS,
   MIN_COLORS,
   type MeshState,
@@ -40,11 +42,17 @@ import {
   RATIOS,
   SIZE_PRESETS,
   addColor,
+  applyShaderPreset,
   randomColors,
+  randomShaderTime,
   removeColor,
   shuffleColors,
+  toShaderStyle,
   withColors,
 } from "@/lib/mesh"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { SHADER_MAX_COLORS, SHADER_MIN_COLORS, SHADER_SHAPES, type ShaderParams, type ShaderShape } from "@/lib/shader"
+import { SHADER_PRESETS } from "@/lib/shader-presets"
 import { CssCode } from "@/components/css-code"
 import { EXPORT_FORMATS, type ExportFormat, downloadExport, exportSize, isVector } from "@/lib/export"
 import { cn } from "@/lib/utils"
@@ -71,88 +79,86 @@ const clampSize = (n: number) => Math.round(Math.min(8000, Math.max(50, n || 0))
 /** Properties panel modelled on Figma's UI3 design panel. */
 export function PropertiesPanel(props: Props) {
   const { state, patch, zoomPct, zoomBy, zoomTo, onHelp } = props
-  const vertical = state.height > state.width
 
   return (
-    <div className="figma-panel flex h-full flex-col overflow-hidden rounded-[13px] border bg-background text-[11px] shadow-[0_2px_14px_rgba(0,0,0,0.08)]">
-      {/* Tabs row: Design · zoom */}
+    <div className="figma-panel relative flex h-full flex-col overflow-hidden rounded-[13px] border bg-background text-[11px] shadow-[0_2px_14px_rgba(0,0,0,0.08)]">
+      {/* "Frame ⌄" row → canvas size presets, orientation and zoom */}
       <div className="flex h-12 shrink-0 items-center gap-1 border-b px-2">
-        <span className="rounded-[5px] bg-muted px-2 py-1 font-semibold">Design</span>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button type="button" className="ml-auto flex h-7 items-center gap-1 rounded-[5px] px-2 tabular-nums hover:bg-muted">
-              {Math.round(zoomPct)}% <ChevronDown className="size-3 text-muted-foreground" />
+            <button type="button" className="flex h-7 items-center gap-1 rounded-[5px] px-2 text-xs font-semibold hover:bg-muted">
+              Canvas <ChevronDown className="size-3 text-muted-foreground" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52 text-xs">
-            <DropdownMenuItem onClick={() => zoomBy(1.25)}>Zoom in</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => zoomBy(0.8)}>Zoom out</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => zoomTo("fit")}>Zoom to fit</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {[25, 50, 100, 200].map((p) => (
-              <DropdownMenuItem key={p} onClick={() => zoomTo(p)}>
-                Zoom to {p}%
-              </DropdownMenuItem>
+          <DropdownMenuContent align="start" className="max-h-[70vh] w-64 text-xs">
+            {SIZE_PRESETS.map((g, gi) => (
+              <DropdownMenuGroup key={g.group}>
+                {gi > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuLabel className="text-[11px]">{g.group}</DropdownMenuLabel>
+                {g.items.map((it) => (
+                  <DropdownMenuItem key={g.group + it.name} onClick={() => patch({ width: it.w, height: it.h })}>
+                    {it.name}
+                    <DropdownMenuShortcut>
+                      {it.w}×{it.h}
+                    </DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
             ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">⌘ / ⇧ + scroll wheel to zoom</DropdownMenuLabel>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-        {/* "Frame ⌄" row → canvas size presets */}
-        <div className="flex h-12 items-center gap-1 border-b px-2">
+        <div className="ml-auto flex items-center gap-0.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button type="button" className="flex h-7 items-center gap-1 rounded-[5px] px-2 text-xs font-semibold hover:bg-muted">
-                Canvas <ChevronDown className="size-3 text-muted-foreground" />
+              <button type="button" aria-label="Zoom" className="flex h-7 items-center gap-1 rounded-[5px] px-2 tabular-nums hover:bg-muted">
+                {Math.round(zoomPct)}% <ChevronDown className="size-3 text-muted-foreground" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="max-h-[70vh] w-64 text-xs">
-              {SIZE_PRESETS.map((g, gi) => (
-                <DropdownMenuGroup key={g.group}>
-                  {gi > 0 && <DropdownMenuSeparator />}
-                  <DropdownMenuLabel className="text-[11px]">{g.group}</DropdownMenuLabel>
-                  {g.items.map((it) => (
-                    <DropdownMenuItem key={g.group + it.name} onClick={() => patch({ width: it.w, height: it.h })}>
-                      {it.name}
-                      <DropdownMenuShortcut>
-                        {it.w}×{it.h}
-                      </DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
+            <DropdownMenuContent align="end" className="w-52 text-xs">
+              <DropdownMenuItem onClick={() => zoomBy(1.25)}>Zoom in</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => zoomBy(0.8)}>Zoom out</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => zoomTo("fit")}>Zoom to fit</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {[25, 50, 100, 200].map((p) => (
+                <DropdownMenuItem key={p} onClick={() => zoomTo(p)}>
+                  Zoom to {p}%
+                </DropdownMenuItem>
               ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">⌘ / ⇧ + scroll wheel to zoom</DropdownMenuLabel>
             </DropdownMenuContent>
           </DropdownMenu>
-          <div className="ml-auto flex items-center">
-            <PanelIcon label={vertical ? "Horizontal orientation" : "Vertical orientation"} onClick={() => patch({ width: state.height, height: state.width })}>
-              <RectangleVertical className={cn("transition-transform", !vertical && "rotate-90")} />
-            </PanelIcon>
-          </div>
         </div>
+    </div>
 
+      <ScrollArea className="min-h-0 flex-1">
         <LayoutSection {...props} />
         <FillSection {...props} />
+        {state.style === "shader" && <ShaderSection {...props} />}
         <EffectsSection {...props} />
-        <ExportSection {...props} />
-      </div>
+        <GrainSection {...props} />
+        {/* room to scroll the last section clear of the floating help button */}
+        <div className="h-12" />
+      </ScrollArea>
 
-      <div className="flex shrink-0 justify-end p-2">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              aria-label="Help"
-              onClick={onHelp}
-              className="flex size-8 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85"
-            >
-              <CircleHelp className="size-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>Help & shortcuts</TooltipContent>
-        </Tooltip>
+      {/* Export stays at the bottom; help floats just above it, over the scrolling settings */}
+      <div className="relative shrink-0 border-t">
+        <ExportSection {...props} />
+        <div className="absolute right-2 bottom-full mb-2">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="Help"
+                onClick={onHelp}
+                className="flex size-8 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-85"
+              >
+                <CircleHelp className="size-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>Help & shortcuts</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
     </div>
   )
@@ -180,7 +186,7 @@ function LayoutSection({ state, patch, checkpoint }: Props) {
   }
 
   return (
-    <PanelSection title="Layout">
+    <PanelSection title="Layout" actions={<OrientationSwitch state={state} patch={patch} />}>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_28px] items-center gap-2">
         <NumberField prefix="W" title="Width" value={w} min={50} max={8000} onScrubStart={checkpoint} onChange={(v, r) => setW(v, r)} />
         <NumberField prefix="H" title="Height" value={h} min={50} max={8000} onScrubStart={checkpoint} onChange={(v, r) => setH(v, r)} />
@@ -214,6 +220,10 @@ function LayoutSection({ state, patch, checkpoint }: Props) {
 }
 
 function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
+  // the Shader style uses 3–6 opaque colours, without shapes to place
+  const shader = state.style === "shader"
+  const maxColors = shader ? SHADER_MAX_COLORS : MAX_COLORS
+  const minColors = shader ? SHADER_MIN_COLORS : MIN_COLORS
   const setColor = (i: number, c: string, record = true) => set((s) => ({ ...s, colors: s.colors.map((x, j) => (j === i ? c : x)) }), record)
 
   return (
@@ -256,7 +266,7 @@ function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
           <PanelIcon label="Randomize colors" onClick={() => set((s) => shuffleColors(s))}>
             <Dices />
           </PanelIcon>
-          <PanelIcon label="Add color" disabled={state.colors.length >= MAX_COLORS} onClick={() => set((s) => addColor(s, randomColors(1)[0]))}>
+          <PanelIcon label="Add color" disabled={state.colors.length >= maxColors} onClick={() => set((s) => addColor(s, randomColors(1)[0]))}>
             <Plus />
           </PanelIcon>
         </>
@@ -268,7 +278,7 @@ function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
           const alpha = c.length === 9 ? Math.round((parseInt(c.slice(7), 16) / 255) * 100) : 100
           const hidden = state.hidden[i]
           return (
-            <div key={i} className="grid grid-cols-[minmax(0,1fr)_28px_28px] items-center gap-1">
+            <div key={i} className={cn("grid items-center gap-1", shader ? "grid-cols-[minmax(0,1fr)_28px]" : "grid-cols-[minmax(0,1fr)_28px_28px]")}>
               <div className={cn("flex h-7 items-center rounded-[5px] bg-muted focus-within:ring-1 focus-within:ring-[#0d99ff]", hidden && "opacity-50")}>
                 <Popover onOpenChange={(o) => o && checkpoint()}>
                   <PopoverTrigger asChild>
@@ -293,42 +303,229 @@ function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
                     else if (/^[0-9a-f]{3}$/i.test(t)) setColor(i, `#${t.replace(/./g, (x) => x + x).toLowerCase()}${c.slice(7)}`)
                   }}
                 />
-                <TextInput
-                  value={String(alpha)}
-                  className="w-7 shrink-0 text-right"
-                  aria-label={`Opacity color ${i + 1}`}
-                  onCommit={(v) => {
-                    const n = Math.min(100, Math.max(0, Number(v)))
-                    if (Number.isNaN(n)) return
-                    const a = n >= 100 ? "" : Math.round((n / 100) * 255).toString(16).padStart(2, "0")
-                    setColor(i, `#${hex}${a}`)
-                  }}
-                />
-                <span className="pr-2 pl-1 text-muted-foreground">%</span>
+                {shader ? (
+                  <span className="pr-2 text-muted-foreground">{i + 1}</span>
+                ) : (
+                  <>
+                    <TextInput
+                      value={String(alpha)}
+                      className="w-7 shrink-0 text-right"
+                      aria-label={`Opacity color ${i + 1}`}
+                      onCommit={(v) => {
+                        const n = Math.min(100, Math.max(0, Number(v)))
+                        if (Number.isNaN(n)) return
+                        const a = n >= 100 ? "" : Math.round((n / 100) * 255).toString(16).padStart(2, "0")
+                        setColor(i, `#${hex}${a}`)
+                      }}
+                    />
+                    <span className="pr-2 pl-1 text-muted-foreground">%</span>
+                  </>
+                )}
               </div>
-              <PanelIcon label={hidden ? "Show color" : "Hide color"} onClick={() => set((s) => ({ ...s, hidden: s.hidden.map((h, j) => (j === i ? !h : h)) }))}>
-                {hidden ? <EyeOff /> : <Eye />}
-              </PanelIcon>
-              <PanelIcon label="Remove color" disabled={state.colors.length <= MIN_COLORS} onClick={() => set((s) => removeColor(s, i))}>
+              {!shader && (
+                <PanelIcon label={hidden ? "Show color" : "Hide color"} onClick={() => set((s) => ({ ...s, hidden: s.hidden.map((h, j) => (j === i ? !h : h)) }))}>
+                  {hidden ? <EyeOff /> : <Eye />}
+                </PanelIcon>
+              )}
+              <PanelIcon label="Remove color" disabled={state.colors.length <= minColors} onClick={() => set((s) => removeColor(s, i))}>
                 <Minus />
               </PanelIcon>
             </div>
           )
         })}
       </div>
-      <button type="button" onClick={() => setAdjust(!adjust)} className="flex h-7 items-center gap-2 rounded-[5px] pr-2 hover:bg-muted/60">
-        <span
-          className={cn(
-            "flex size-3.5 items-center justify-center rounded-[3px] border",
-            adjust ? "border-[#0d99ff] bg-[#0d99ff] text-white" : "border-muted-foreground/50"
-          )}
-        >
-          {adjust && <Check className="size-3" strokeWidth={3} />}
-        </span>
-        Adjust color position
-      </button>
+      {!shader && (
+        <button type="button" onClick={() => setAdjust(!adjust)} className="flex h-7 items-center gap-2 rounded-[5px] pr-2 hover:bg-muted/60">
+          <span
+            className={cn(
+              "flex size-3.5 items-center justify-center rounded-[3px] border",
+              adjust ? "border-[#0d99ff] bg-[#0d99ff] text-white" : "border-muted-foreground/50"
+            )}
+          >
+            {adjust && <Check className="size-3" strokeWidth={3} />}
+          </span>
+          Adjust color position
+        </button>
+      )}
     </PanelSection>
   )
+}
+
+/**
+ * Settings of the Shader style: shape, noise, light, camera and the shape's placement.
+ * Controls a shape does not use are hidden (spiral and zoom: sphere only; distance: plane and water).
+ */
+function ShaderSection({ state, set, checkpoint }: Props) {
+  const p = state.shader
+  const sphere = p.shape === "sphere"
+  const setShader = (v: Partial<ShaderParams>, record?: boolean) => set((s) => ({ ...s, shader: { ...s.shader, ...v } }), record)
+  const field = (key: NumericKey, prefix: string, title: string, o: { min: number; max: number; step: number; decimals: number; scrub?: number; unit?: string }) => (
+    <NumberField
+      prefix={prefix}
+      title={title}
+      value={p[key]}
+      {...o}
+      onScrubStart={checkpoint}
+      onChange={(v, r) => setShader({ [key]: v }, r)}
+    />
+  )
+  const angle = { min: -360, max: 360, step: 10, decimals: 0, scrub: 1, unit: "°" }
+  const offset = { min: -50, max: 50, step: 0.1, decimals: 2, scrub: 0.02 }
+
+  return (
+    <PanelSection
+      title="Shader"
+      actions={
+        <>
+          <Popover>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <PopoverTrigger asChild>
+                  <button type="button" aria-label="Shader presets" className={iconBtn}>
+                    <PresetsIcon />
+                  </button>
+                </PopoverTrigger>
+              </TooltipTrigger>
+              <TooltipContent>Shader presets</TooltipContent>
+            </Tooltip>
+            <PopoverContent align="end" className="w-60 p-2">
+              <p className="px-1.5 pt-1 pb-2 text-[11px] font-semibold">Shader presets</p>
+              <div className="max-h-80 space-y-0.5 overflow-y-auto">
+                {SHADER_PRESETS.map((preset) => (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    onClick={() => set((s) => applyShaderPreset(s, preset))}
+                    className="grid w-full grid-cols-[minmax(0,1fr)_72px] items-center gap-2 rounded-[5px] p-1.5 text-left hover:bg-muted"
+                  >
+                    <span className="truncate">
+                      {preset.name}
+                      <span className="ml-1.5 text-muted-foreground">{SHAPE_LABEL[preset.params.shape]}</span>
+                    </span>
+                    <span className="flex h-4 overflow-hidden rounded-[4px] ring-1 ring-black/5">
+                      {preset.colors.map((c, j) => (
+                        <span key={j} className="flex-1" style={{ background: c }} />
+                      ))}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+          <PanelIcon label="New frame" onClick={() => setShader({ time: randomShaderTime() })}>
+            <Dices />
+          </PanelIcon>
+          <PanelIcon label="Reset shader" onClick={() => set((s) => toShaderStyle(s))}>
+            <RefreshCcw />
+          </PanelIcon>
+        </>
+      }
+    >
+      <Segmented
+        label="Shape"
+        value={p.shape}
+        options={SHADER_SHAPES.map((v) => ({ value: v, label: SHAPE_LABEL[v] }))}
+        onChange={(shape) => setShader({ shape })}
+      />
+      <div className="grid grid-cols-2 items-center gap-2">
+        {field("time", "Movements", "Movements – the frame of the noise", { min: -1000, max: 1000, step: 0.1, decimals: 2, scrub: 0.05 })}
+        {field("strength", "Strength", "Noise strength", { min: 0.1, max: 100, step: 0.1, decimals: 2, scrub: 0.02 })}
+        {field("density", "Density", "Noise density", { min: 0.1, max: 100, step: 0.1, decimals: 2, scrub: 0.01 })}
+        {field("brightness", "Light", "Light – how brightly the shape itself is lit (Effects › Bright filters the finished picture)", {
+          min: 0.1,
+          max: 3,
+          step: 0.1,
+          decimals: 2,
+          scrub: 0.01,
+        })}
+        {sphere && field("amplitude", "Spiral", "Spiral – how far the sphere twists", { min: 0.1, max: 50, step: 0.1, decimals: 2, scrub: 0.02 })}
+      </div>
+      <SubLabel>Camera</SubLabel>
+      <div className="grid grid-cols-2 items-center gap-2">
+        {field("azimuth", "Orbit", "Orbit – moves the camera around the shape (0–360°)", { min: 0, max: 360, step: 10, decimals: 0, scrub: 1, unit: "°" })}
+        {field("polar", "Tilt", "Tilt – camera height: 0° looks from above, 90° from the side, 180° from below", { min: 0, max: 180, step: 10, decimals: 0, scrub: 1, unit: "°" })}
+        {sphere
+          ? field("zoom", "Zoom", "Camera zoom", { min: 0.1, max: 10, step: 0.1, decimals: 2, scrub: 0.01 })
+          : field("distance", "Distance", "Camera distance", { min: 0, max: 20, step: 0.1, decimals: 2, scrub: 0.05 })}
+      </div>
+      <SubLabel>Position</SubLabel>
+      <div className="grid grid-cols-3 items-center gap-2">
+        {field("positionX", "X", "Position X", offset)}
+        {field("positionY", "Y", "Position Y", offset)}
+        {field("positionZ", "Z", "Position Z", offset)}
+      </div>
+      <SubLabel>Rotation</SubLabel>
+      <div className="grid grid-cols-3 items-center gap-2">
+        {field("rotationX", "X", "Rotation X", angle)}
+        {field("rotationY", "Y", "Rotation Y", angle)}
+        {field("rotationZ", "Z", "Rotation Z", angle)}
+      </div>
+    </PanelSection>
+  )
+}
+
+type NumericKey = { [K in keyof ShaderParams]: ShaderParams[K] extends number ? K : never }[keyof ShaderParams]
+
+const SHAPE_LABEL: Record<ShaderShape, string> = { plane: "Plane", sphere: "Sphere", water: "Water" }
+
+/** Figma-style segmented control. */
+function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="grid h-7 auto-cols-fr grid-flow-col gap-0.5 rounded-[5px] bg-muted p-0.5">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            "truncate rounded-[4px] px-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground",
+            value === o.value && "bg-background text-foreground shadow-xs ring-1 ring-black/5",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Canvas orientation as a two-way segmented control: the active side shows the current
+ * orientation (none for a square canvas); choosing the other side swaps width and height.
+ */
+function OrientationSwitch({ state, patch }: Pick<Props, "state" | "patch">) {
+  const current = state.width > state.height ? "landscape" : state.height > state.width ? "portrait" : null
+  const options = [
+    { value: "landscape", label: "Landscape", Icon: RectangleHorizontal },
+    { value: "portrait", label: "Portrait", Icon: RectangleVertical },
+  ] as const
+  return (
+    <div role="radiogroup" aria-label="Orientation" className="mr-2 flex h-6 gap-0.5 rounded-[5px] bg-muted p-0.5">
+      {options.map(({ value, label, Icon }) => (
+        <button
+          key={value}
+          type="button"
+          role="radio"
+          aria-checked={current === value}
+          aria-label={label}
+          title={label}
+          onClick={() => current && current !== value && patch({ width: state.height, height: state.width })}
+          className={cn(
+            "flex items-center rounded-[4px] px-1.5 text-muted-foreground transition-colors hover:text-foreground",
+            current === value && "bg-background text-foreground shadow-xs ring-1 ring-black/5",
+          )}
+        >
+          <Icon className="size-3.5" />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function SubLabel({ children }: { children: React.ReactNode }) {
+  return <p className="pt-1 text-muted-foreground">{children}</p>
 }
 
 function EffectsSection({ state, patch, checkpoint }: Props) {
@@ -336,44 +533,12 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
     <PanelSection
       title="Effects"
       actions={
-        <>
-          <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <button type="button" aria-label="Hue presets" className={iconBtn}>
-                    <Ellipsis />
-                  </button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              <TooltipContent>Hue presets</TooltipContent>
-            </Tooltip>
-            <DropdownMenuContent align="end" className="w-32 text-xs">
-              <DropdownMenuLabel className="text-[11px]">Hue presets</DropdownMenuLabel>
-              {[0, 15, 30, 45, 60, 90].map((d) => (
-                <DropdownMenuItem key={d} onClick={() => patch({ hue: d })}>
-                  {d}° {Math.round(state.hue) === d && <Check className="ml-auto" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <PanelIcon label="Reset effects" onClick={() => patch({ ...DEFAULT_FILTERS })}>
-            <RefreshCcw />
-          </PanelIcon>
-        </>
+        <PanelIcon label="Reset effects" onClick={() => patch(state.style === "shader" ? { ...SHADER_FILTERS } : { ...DEFAULT_FILTERS })}>
+          <RefreshCcw />
+        </PanelIcon>
       }
     >
       <div className="grid grid-cols-2 items-center gap-2">
-        <NumberField
-          prefix="Grain"
-          title="Grain – drag to adjust"
-          value={Math.round(state.grain * 100)}
-          min={0}
-          max={100}
-          unit="%"
-          onScrubStart={checkpoint}
-          onChange={(v, r) => patch({ grain: v / 100 }, r)}
-        />
         <NumberField prefix="Blur" title="Blur – drag to adjust" value={Math.round(state.blur)} min={0} max={100} unit="%" onScrubStart={checkpoint} onChange={(v, r) => patch({ blur: v }, r)} />
         <NumberField
           prefix="Contrast"
@@ -396,48 +561,43 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
           onChange={(v, r) => patch({ brightness: v }, r)}
         />
         <NumberField prefix="Hue" title="Hue – drag to adjust" value={Math.round(state.hue)} min={0} max={360} unit="°" onScrubStart={checkpoint} onChange={(v, r) => patch({ hue: v }, r)} />
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <SelectButton>{{ svg: "SVG grain", image: "Image grain", soft: "Soft grain" }[state.grainType]}</SelectButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-44 text-xs">
-            <DropdownMenuLabel className="text-[11px]">Grain type</DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => patch({ grainType: "image" })}>
-              Noise Image {state.grainType === "image" && <Check className="ml-auto" />}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => patch({ grainType: "svg" })}>
-              SVG Filter {state.grainType === "svg" && <Check className="ml-auto" />}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => patch({ grainType: "soft" })}>
-              Soft Noise {state.grainType === "soft" && <Check className="ml-auto" />}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <SelectButton className="col-span-2" title="Render style">
-              <span className="text-muted-foreground">Style</span>
-              {state.style === "flow" ? "Flow" : "Mesh"}
-            </SelectButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-60 text-xs">
-            <DropdownMenuLabel className="text-[11px]">Render style</DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => patch({ style: "flow", shapes: composeShapes("flow", state.width, state.height, state.colors.length) })}>
-              <div>
-                Flow
-                <div className="text-[11px] text-muted-foreground">Curved shapes, crisp folds and wide glows</div>
-              </div>
-              {state.style === "flow" && <Check className="ml-auto" />}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => patch({ style: "mesh", shapes: composeShapes("mesh", state.width, state.height, state.colors.length) })}>
-              <div>
-                Mesh
-                <div className="text-[11px] text-muted-foreground">Angular shapes, one shared blur</div>
-              </div>
-              {state.style === "mesh" && <Check className="ml-auto" />}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+      </div>
+    </PanelSection>
+  )
+}
+
+/** Grain by displacement: intensity (strength) and size (coarseness). */
+function GrainSection({ state, patch, checkpoint }: Props) {
+  return (
+    <PanelSection
+      title="Grain"
+      actions={
+        <PanelIcon label="Reset grain" onClick={() => patch(state.style === "shader" ? { ...SHADER_GRAIN } : { ...DEFAULT_GRAIN })}>
+          <RefreshCcw />
+        </PanelIcon>
+      }
+    >
+      <div className="grid grid-cols-2 items-center gap-2">
+        <NumberField
+          prefix="Intensity"
+          title="Intensity – how strong the grain is"
+          value={Math.round(state.grain * 100)}
+          min={0}
+          max={100}
+          unit="%"
+          onScrubStart={checkpoint}
+          onChange={(v, r) => patch({ grain: v / 100 }, r)}
+        />
+        <NumberField
+          prefix="Size"
+          title="Size – how coarse the grain is (0 % = finest, per pixel)"
+          value={Math.round(state.grainSize)}
+          min={0}
+          max={100}
+          unit="%"
+          onScrubStart={checkpoint}
+          onChange={(v, r) => patch({ grainSize: v }, r)}
+        />
       </div>
     </PanelSection>
   )
@@ -607,6 +767,9 @@ function NumberField({
   max,
   unit,
   title,
+  step = 1,
+  decimals = 0,
+  scrub: perPxValue,
   onChange,
   onScrubStart,
 }: {
@@ -616,10 +779,17 @@ function NumberField({
   max: number
   unit?: string
   title?: string
+  /** arrow-key step (Shift ×10) */
+  step?: number
+  /** decimals the value is rounded to */
+  decimals?: number
+  /** value change per dragged pixel (default: the range over 200 px) */
+  scrub?: number
   onChange: (v: number, record?: boolean) => void
   onScrubStart?: () => void
 }) {
-  const clamp = (n: number) => Math.round(Math.min(max, Math.max(min, n)))
+  const k = 10 ** decimals
+  const clamp = (n: number) => Math.round(Math.min(max, Math.max(min, n)) * k) / k
 
   const scrub = (e: React.PointerEvent<HTMLSpanElement>) => {
     e.preventDefault()
@@ -628,7 +798,7 @@ function NumberField({
     el.setPointerCapture(e.pointerId)
     const startX = e.clientX
     const start = value
-    const perPx = (max - min) / 200
+    const perPx = perPxValue ?? (max - min) / 200
     const move = (ev: PointerEvent) => onChange(clamp(start + (ev.clientX - startX) * perPx), onScrubStart ? false : true)
     const up = () => {
       el.removeEventListener("pointermove", move)
@@ -656,7 +826,7 @@ function NumberField({
         onKeyDown={(e) => {
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault()
-            const d = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1)
+            const d = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 10 : 1) * step
             onChange(clamp(value + d))
           }
         }}

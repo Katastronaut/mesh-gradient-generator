@@ -1,18 +1,8 @@
 import type { MeshState } from "./mesh"
+import { renderShader, shaderDataURL } from "./shader"
 
-// filter values are written unrounded, exactly as the reference computes them
+// filter values are written unrounded, exactly as computed
 const f = (n: number) => +n.toPrecision(12)
-
-// Deterministic PRNG so the noise tile is identical in preview and export.
-function mulberry32(a: number) {
-  return () => {
-    a |= 0
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 function paint(hex: string) {
   const h = hex.replace("#", "")
@@ -21,44 +11,18 @@ function paint(hex: string) {
 }
 
 /**
- * "Soft Noise" grain: fine film-like luminance noise (≈2–3 px grains at 1080 px)
- * blended with overlay. At grain 0.1 it adds a standard deviation of about 1.5
- * levels: the faint texture of soft editorial gradients.
+ * Grain: a plain noise overlay – grey fractal noise (feTurbulence, desaturated) blended over the
+ * picture with overlay. Intensity = the overlay's opacity; size = the noise frequency, per
+ * rendered pixel (GRAIN_FREQ at 0 %, halving every 25 %), so it looks the same in the preview
+ * at any zoom and in every export scale.
  */
-const SOFT_FREQ = 0.45
-const SOFT_BLUR = 0.8
-const SOFT_OPACITY = 0.35
-// grey = R noise stretched ×4 around 0.5, alpha 1
-const SOFT_MATRIX = "4 0 0 0 -1.5 4 0 0 0 -1.5 4 0 0 0 -1.5 0 0 0 0 1"
-
-let noiseUrl: string | null = null
-/**
- * "Noise Image" grain tile: 145 px, ~40 % transparent, the rest mid-grey specks
- * at 7 % or 14 % alpha – the same make-up as the reference tool's tile.
- */
-function noiseImage() {
-  if (noiseUrl) return noiseUrl
-  const size = 145
-  const rnd = mulberry32(15)
-  const c = document.createElement("canvas")
-  c.width = c.height = size
-  const ctx = c.getContext("2d")!
-  const img = ctx.createImageData(size, size)
-  for (let i = 0; i < img.data.length; i += 4) {
-    if (rnd() < 0.39) continue
-    const v = 85 + Math.round(rnd() * 71)
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = v
-    img.data[i + 3] = rnd() < 0.67 ? 18 : 35
-  }
-  ctx.putImageData(img, 0, 0)
-  noiseUrl = c.toDataURL("image/png")
-  return noiseUrl
-}
+const GRAIN_FREQ = 0.65
+const grainFreq = (size: number) => GRAIN_FREQ * 2 ** (-size / 25)
 
 /**
- * Builds the gradient as an SVG document with the reference tool's pipeline:
+ * Builds the gradient as an SVG document with this pipeline:
  * background (first colour) + six quadrilaterals → Gaussian blur → brightness →
- * contrast → hue rotation, then a grain layer on top. The same markup drives the
+ * contrast → hue rotation, then a noise overlay on top. The same markup drives the
  * preview and every export, so what you see is what you download.
  */
 /**
@@ -84,9 +48,43 @@ function smoothPath(p: number[]) {
  */
 export const flowBlur = (std: number, soft: number) => std * 0.18 * Math.pow(2 / 0.18, soft)
 
-export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s.height) {
+/**
+ * `shaderPx` is the pixel size the Shader style is rendered at (default: the output size);
+ * the preview passes a smaller one and lets the browser scale it. `pxPerUnit` is how many
+ * rendered pixels one canvas unit gets (default: output size / canvas size); the preview
+ * passes its zoom × device pixel ratio. The grain is measured in rendered pixels.
+ */
+export function buildSVG(
+  s: MeshState,
+  idPrefix = "mg",
+  outW = s.width,
+  outH = s.height,
+  shaderPx = { w: outW, h: outH },
+  pxPerUnit = outW / s.width,
+) {
   const { width: w, height: h } = s
   const id = (n: string) => `${idPrefix}-${n}`
+  const shader = s.style === "shader"
+  // Shader style: optional blur of the rendered picture (0 = none). The picture is rendered
+  // 3σ past every edge, so the blur near the edges reads real picture instead of emptiness;
+  // the SVG viewport clips it back to the canvas.
+  const shaderStd = shader ? (s.blur / 100) * 0.1 * Math.max(w, h) : 0
+  let shaderImage = ""
+  let mx = 0
+  let my = 0
+  if (shader) {
+    try {
+      const pw = Math.max(1, Math.round(shaderPx.w))
+      const ph = Math.max(1, Math.round(shaderPx.h))
+      const pad = { x: Math.ceil((3 * shaderStd * pw) / w), y: Math.ceil((3 * shaderStd * ph) / h) }
+      mx = (pad.x * w) / pw
+      my = (pad.y * h) / ph
+      const href = shaderDataURL(s.colors, s.shader, pw, ph, w / h, pad)
+      shaderImage = `<image id="${id("shader")}" href="${href}" xlink:href="${href}" x="${f(-mx)}" y="${f(-my)}" width="${f(w + 2 * mx)}" height="${f(h + 2 * my)}" preserveAspectRatio="none"/>`
+    } catch (e) {
+      console.error(e) // no WebGL: the picture stays empty
+    }
+  }
   const visible = (i: number) => s.colors[i] && !s.hidden[i]
 
   const bg = s.colors.find((_, i) => visible(i)) ?? "#ffffff"
@@ -120,45 +118,39 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
   const b = s.brightness / 100
   const c = s.contrast / 100
   const transfer = (attrs: string) => `<feComponentTransfer><feFuncR type="linear" ${attrs}/><feFuncG type="linear" ${attrs}/><feFuncB type="linear" ${attrs}/></feComponentTransfer>`
-  const tile = f(0.02 * w + 0.2 * s.grain * w)
-  const u = Math.max(w, h) / 1080 // soft grain scales with the canvas, like the image tile
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${outW}" height="${outH}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`,
     `<g${hasHue ? ` filter="url(#${id("hue")})"` : ""}>`,
     `<g${hasContrast ? ` filter="url(#${id("contrast")})"` : ""}>`,
     `<g${hasBright ? ` filter="url(#${id("brightness")})"` : ""}>`,
-    flow
-      ? `<rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${flowShapes}`
-      : `<g filter="url(#${id("blur")})"><rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${shapes}</g>`,
+    shader
+      ? `<defs>${shaderImage}</defs><use href="#${id("shader")}" xlink:href="#${id("shader")}"${shaderStd > 0 ? ` filter="url(#${id("sblur")})"` : ""}/>` // transparent where the shape does not reach
+      : flow
+        ? `<rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${flowShapes}`
+        : `<g filter="url(#${id("blur")})"><rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${shapes}</g>`,
     `</g></g></g>`,
-    hasGrain && s.grainType === "svg" ? `<rect width="${w}" height="${h}" fill="#fff" filter="url(#${id("noise")})"/>` : "",
-    hasGrain && s.grainType === "image" ? `<rect width="${w}" height="${h}" fill="url(#${id("noise-tile")})" style="mix-blend-mode:color-burn"/>` : "",
-    hasGrain && s.grainType === "soft" ? `<rect width="${w}" height="${h}" fill="#808080" filter="url(#${id("soft")})" style="mix-blend-mode:overlay" opacity="${f(SOFT_OPACITY * s.grain)}"/>` : "",
+    // grain stays on the shape in the Shader style
+    shader && hasGrain ? `<g mask="url(#${id("sheet")})">` : "",
+    hasGrain ? `<rect width="${w}" height="${h}" filter="url(#${id("grain")})" style="mix-blend-mode:overlay" opacity="${f(s.grain)}"/>` : "",
+    shader && hasGrain ? `</g>` : "",
     `<defs>`,
+    shader && hasGrain ? `<mask id="${id("sheet")}" style="mask-type:alpha" mask-type="alpha"><use href="#${id("shader")}" xlink:href="#${id("shader")}"${shaderStd > 0 ? ` filter="url(#${id("sblur")})"` : ""}/></mask>` : "",
     hasBright ? `<filter id="${id("brightness")}">${transfer(`slope="${f(b)}"`)}</filter>` : "",
     hasContrast ? `<filter id="${id("contrast")}">${transfer(`slope="${f(c)}" intercept="${f(0.5 - 0.5 * c)}"`)}</filter>` : "",
     hasHue ? `<filter id="${id("hue")}"><feColorMatrix type="hueRotate" values="${f(s.hue)}"/></filter>` : "",
-    hasGrain && s.grainType === "svg"
-      ? `<filter id="${id("noise")}" x="${f(-0.4 * w)}" y="${f(-0.4 * h)}" width="${f(1.4 * w)}" height="${f(1.4 * h)}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="linearRGB">` +
-        `<feTurbulence type="fractalNoise" baseFrequency="${f(0.04 + 0.16 * s.grain)}" numOctaves="4" seed="15" stitchTiles="noStitch" x="0" y="0" width="${w}" height="${h}" result="turbulence"/>` +
-        `<feSpecularLighting surfaceScale="10" specularConstant="${f(0.01 + 1.2 * s.grain)}" specularExponent="20" lighting-color="#fff" x="0" y="0" width="${w}" height="${h}" in="turbulence" result="specularLighting">` +
-        `<feDistantLight azimuth="3" elevation="100"/>` +
-        `</feSpecularLighting></filter>`
-      : "",
-    hasGrain && s.grainType === "soft"
-      ? `<filter id="${id("soft")}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
-        `<feTurbulence type="fractalNoise" baseFrequency="${f(SOFT_FREQ / u)}" numOctaves="2" seed="7" stitchTiles="noStitch" result="n"/>` +
-        // grey noise centred on 50 %: overlay leaves the colours' average untouched
-        `<feColorMatrix type="matrix" values="${SOFT_MATRIX}"/>` +
-        `<feGaussianBlur stdDeviation="${f(SOFT_BLUR * u)}"/></filter>`
-      : "",
-    hasGrain && s.grainType === "image"
-      ? `<pattern id="${id("noise-tile")}" x="0" y="0" width="${tile}" height="${tile}" patternUnits="userSpaceOnUse"><image href="${noiseImage()}" xlink:href="${noiseImage()}" width="${tile}" height="${tile}"/></pattern>`
+    hasGrain
+      ? `<filter id="${id("grain")}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+        `<feTurbulence type="fractalNoise" baseFrequency="${f(grainFreq(s.grainSize) * pxPerUnit)}" numOctaves="3" stitchTiles="stitch"/>` +
+        `<feColorMatrix type="saturate" values="0"/></filter>`
       : "",
     flowDefs,
-    flow ? "" : `<filter id="${id("blur")}" x="${f(-std)}" y="${f(-std)}" width="${f(w + 2 * std)}" height="${f(h + 2 * std)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
-      // flood + blend first, like the reference: browsers then blur in the same precision
+    shaderStd > 0
+      ? `<filter id="${id("sblur")}" x="${f(-mx)}" y="${f(-my)}" width="${f(w + 2 * mx)}" height="${f(h + 2 * my)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+        `<feGaussianBlur stdDeviation="${f(shaderStd)}"/></filter>`
+      : "",
+    flow || shader ? "" : `<filter id="${id("blur")}" x="${f(-std)}" y="${f(-std)}" width="${f(w + 2 * std)}" height="${f(h + 2 * std)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+      // flood + blend first: browsers then blur in the same precision
       `<feFlood flood-opacity="0" result="bg"/><feBlend mode="normal" in="SourceGraphic" in2="bg" result="shape"/>` +
       `<feGaussianBlur stdDeviation="${f(std)}"/></filter>`,
     `</defs>`,
@@ -177,10 +169,34 @@ export function download(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** Rasterises the SVG at canvas size × scale. */
+/** The Shader style without effects: the WebGL output is the picture itself. */
+const plainShader = (s: MeshState) => s.style === "shader" && s.blur === 0 && s.grain === 0 && s.contrast === 100 && s.brightness === 100 && s.hue === 0
+
+/**
+ * Rasterises the SVG at canvas size × scale. The Shader style is rendered at exactly that
+ * size; without effects its WebGL output is exported directly. JPG has no transparency, so
+ * the area around the Shader shape becomes white there.
+ */
 export async function rasterize(s: MeshState, type: "image/png" | "image/jpeg"): Promise<Blob> {
   const w = Math.round(s.width * s.scale)
   const h = Math.round(s.height * s.scale)
+  const toBlob = async (canvas: HTMLCanvasElement) => {
+    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, type, 0.95))
+    if (!blob) throw new Error("Export failed – try a smaller size.")
+    return blob
+  }
+  const onWhite = (canvas: HTMLCanvasElement) => {
+    if (type !== "image/jpeg") return canvas
+    const c = document.createElement("canvas")
+    c.width = canvas.width
+    c.height = canvas.height
+    const ctx = c.getContext("2d")!
+    ctx.fillStyle = "#ffffff"
+    ctx.fillRect(0, 0, c.width, c.height)
+    ctx.drawImage(canvas, 0, 0)
+    return c
+  }
+  if (plainShader(s)) return toBlob(onWhite(renderShader(s.colors, s.shader, w, h, s.width / s.height)))
   const svg = buildSVG(s, "ex", w, h)
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }))
   try {
@@ -193,9 +209,7 @@ export async function rasterize(s: MeshState, type: "image/png" | "image/jpeg"):
     canvas.height = h
     const ctx = canvas.getContext("2d")!
     ctx.drawImage(img, 0, 0, w, h)
-    const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, type, 0.95))
-    if (!blob) throw new Error("Export failed – try a smaller size.")
-    return blob
+    return await toBlob(s.style === "shader" ? onWhite(canvas) : canvas)
   } finally {
     URL.revokeObjectURL(url)
   }

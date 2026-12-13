@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { Check, Copy } from "lucide-react"
 import { toast } from "sonner"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { buildCSS } from "@/lib/export"
 import type { MeshState } from "@/lib/mesh"
 import { cn } from "@/lib/utils"
@@ -23,13 +24,15 @@ export function CssCode({ state, className }: { state: MeshState; className?: st
 
   return (
     <div className={cn("relative rounded-md border bg-muted", className)}>
-      <pre
-        aria-label="CSS code"
-        tabIndex={0}
-        className="max-h-40 overflow-auto p-2 pr-9 font-mono text-[11px] leading-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/80 select-text"
-      >
-        {css}
-      </pre>
+      <ScrollArea viewportClassName="max-h-40">
+        <pre
+          aria-label="CSS code"
+          tabIndex={0}
+          className="p-2 pr-9 font-mono text-[11px] leading-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground/80 select-text"
+        >
+          {css}
+        </pre>
+      </ScrollArea>
       <button
         type="button"
         onClick={copy}

@@ -20,6 +20,8 @@ export async function downloadExport(s: MeshState, f: Exclude<ExportFormat, "css
   else download(await rasterize(s, f === "png" ? "image/png" : "image/jpeg"), `${name}.${f}`)
 }
 
+const CSS_SHADER_MAX = 1600
+
 /** URL-encodes only what a CSS data URI needs, so the markup stays readable and short. */
 const svgDataUri = (svg: string) =>
   `data:image/svg+xml,${svg.replace(/"/g, "'").replace(/[\r\n%#()<>?[\\\]^`{|}]/g, encodeURIComponent)}`
@@ -30,12 +32,19 @@ const svgDataUri = (svg: string) =>
  */
 export function buildCSS(s: MeshState) {
   const bg = s.colors.find((_, i) => !s.hidden[i]) ?? "#ffffff"
+  const shader = s.style === "shader"
+  // the Shader style embeds its picture as PNG: at most 1600 px on the long side keeps the CSS small
+  const k = Math.min(1, CSS_SHADER_MAX / Math.max(s.width, s.height))
+  const svg = buildSVG(s, "mg", s.width, s.height, { w: s.width * k, h: s.height * k })
   return [
     `.mesh-gradient {`,
     `  aspect-ratio: ${s.width} / ${s.height};`,
-    `  background-color: ${bg.slice(0, 7)};`,
-    `  background-image: url("${svgDataUri(buildSVG(s, "mg"))}");`,
+    // the Shader style fills the canvas itself (transparent only if the sheet is out of view)
+    shader ? "" : `  background-color: ${bg.slice(0, 7)};`,
+    `  background-image: url("${svgDataUri(svg)}");`,
     `  background-size: 100% 100%;`,
     `}`,
-  ].join("\n")
+  ]
+    .filter(Boolean)
+    .join("\n")
 }

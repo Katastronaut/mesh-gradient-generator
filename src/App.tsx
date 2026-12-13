@@ -1,38 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { Download, EllipsisVertical, Info, Link2, Moon, Redo2, RefreshCcw, RotateCcw, Shuffle, Sun, Undo2 } from "lucide-react"
-import { toast } from "sonner"
+import { Check, Monitor, Moon, Redo2, RefreshCcw, Sun, Undo2 } from "lucide-react"
 import { type ExportFormat, PropertiesPanel } from "@/components/properties-panel"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHistory } from "@/hooks/use-history"
 import { useTheme } from "@/hooks/use-theme"
-import { MAX_COLORS, type MeshState, decodeState, defaultState, encodeState, generateNew, moveShape, shapeCenter, shuffleShapes } from "@/lib/mesh"
-import { CssCode } from "@/components/css-code"
-import { EXPORT_FORMATS, downloadExport, exportSize, isVector } from "@/lib/export"
+import { MAX_COLORS, type MeshState, decodeState, defaultState, encodeState, moveShape, shapeCenter, shuffleShapes, withStyle } from "@/lib/mesh"
+import { StyleToolbar } from "@/components/style-toolbar"
 import { buildSVG } from "@/lib/render"
 
-const STORAGE_KEY = "mesh-gradient-generator:state"
 const MIN_SCALE = 0.02
 const MAX_SCALE = 4
+/** Shader style preview: rendered at most this large on the long side, then scaled by the browser. */
+const PREVIEW_SHADER_MAX = 2048
 
 function initialState(): MeshState {
   const fromHash = window.location.hash.slice(1)
-  if (fromHash) {
-    const s = decodeState(fromHash)
-    if (s) return s
-  }
-  const stored = localStorage.getItem(STORAGE_KEY)
-  return (stored && decodeState(stored)) || defaultState()
+  return (fromHash && decodeState(fromHash)) || defaultState()
 }
 
 export default function App() {
@@ -55,12 +41,10 @@ export default function App() {
   // a new canvas size starts fitted again, like selecting a frame in Figma
   useEffect(() => setZoom(null), [state.width, state.height])
 
-  // autosave + share link (no account needed)
+  // share link: the URL always holds the current gradient
   useEffect(() => {
     const t = setTimeout(() => {
-      const code = encodeState(state)
-      localStorage.setItem(STORAGE_KEY, code)
-      history.replaceState(null, "", `#${code}`)
+      history.replaceState(null, "", `#${encodeState(state)}`)
     }, 250)
     return () => clearTimeout(t)
   }, [state])
@@ -84,31 +68,23 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col bg-background text-foreground">
-      <Header
-        state={state}
-        format={format}
-        setFormat={setFormat}
-        onGenerate={() => set((s) => generateNew(s))}
-        onInfo={() => setHelpOpen(true)}
-        undo={undo}
-        redo={redo}
-        canUndo={canUndo}
-        canRedo={canRedo}
-        onReset={() => set(defaultState())}
-      />
+      <Header undo={undo} redo={redo} canUndo={canUndo} canRedo={canRedo} />
       {/* canvas background runs behind the floating panel, like in Figma */}
       <div className="flex min-h-0 flex-1 flex-col bg-muted/60 bg-[radial-gradient(circle,color-mix(in_oklab,var(--muted-foreground)_35%,transparent)_1px,transparent_1px)] [background-size:16px_16px] md:flex-row">
-        <Workspace
-          state={state}
-          adjust={adjust}
-          scale={scale}
-          onFitScale={setFitScale}
-          zoomBy={zoomBy}
-          onRandom={() => set((s) => shuffleShapes(s))}
-          onDragStart={checkpoint}
-          onMove={(id, x, y) => set((s) => ({ ...s, shapes: s.shapes.map((sh) => (sh.id === id ? moveShape(sh, x, y) : sh)) }), false)}
-        />
-        <div className="h-[46dvh] shrink-0 p-3 pt-0 md:h-auto md:w-[284px] md:pt-3 md:pl-0">
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <Workspace
+            state={state}
+            adjust={adjust}
+            scale={scale}
+            onFitScale={setFitScale}
+            zoomBy={zoomBy}
+            onRandom={() => set((s) => shuffleShapes(s))}
+            onDragStart={checkpoint}
+            onMove={(id, x, y) => set((s) => ({ ...s, shapes: s.shapes.map((sh) => (sh.id === id ? moveShape(sh, x, y) : sh)) }), false)}
+          />
+          <StyleToolbar value={state.style} onChange={(style) => set((s) => withStyle(s, style))} className="absolute bottom-4 left-1/2 -translate-x-1/2" />
+        </div>
+        <div className="h-[46dvh] shrink-0 p-3 pt-0 md:h-auto md:w-[332px] md:pt-3 md:pl-0">
           <PropertiesPanel
             state={state}
             set={set}
@@ -134,42 +110,19 @@ export default function App() {
 // Header
 // ---------------------------------------------------------------------------
 
-function Header({
-  state,
-  format,
-  setFormat,
-  onGenerate,
-  onInfo,
-  undo,
-  redo,
-  canUndo,
-  canRedo,
-  onReset,
-}: {
-  state: MeshState
-  format: ExportFormat
-  setFormat: (f: ExportFormat) => void
-  onGenerate: () => void
-  onInfo: () => void
-  undo: () => void
-  redo: () => void
-  canUndo: boolean
-  canRedo: boolean
-  onReset: () => void
-}) {
+function Header({ undo, redo, canUndo, canRedo }: { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean }) {
   const { theme, setTheme } = useTheme()
+  const themes = [
+    { value: "light", label: "Light", Icon: Sun },
+    { value: "dark", label: "Dark", Icon: Moon },
+    { value: "system", label: "System", Icon: Monitor },
+  ] as const
   return (
     <header className="flex h-16 shrink-0 items-center gap-1.5 border-b px-3 sm:gap-2 sm:px-5">
       <a href="./" className="mr-1 flex items-center gap-2" aria-label="Mesh Gradient Generator">
         <img src="./favicon.svg" alt="" className="size-9 rounded-xl" />
-        <span className="hidden text-sm font-semibold tracking-tight lg:inline">Mesh Gradient</span>
+        <span className="hidden text-sm font-semibold tracking-tight sm:inline">Mesh Gradient</span>
       </a>
-      <Button variant="secondary" className="rounded-full max-sm:size-9 max-sm:p-0 sm:px-4" onClick={onGenerate} aria-label="Generate New">
-        <Shuffle /> <span className="max-sm:hidden">Generate New</span>
-      </Button>
-      <IconButton label="Tool information" className="rounded-full" onClick={onInfo}>
-        <Info />
-      </IconButton>
 
       <div className="ml-auto flex items-center gap-1">
         <IconButton label="Undo (⌘Z)" onClick={undo} disabled={!canUndo}>
@@ -179,38 +132,26 @@ function Header({
           <Redo2 />
         </IconButton>
         <div className="mx-1 h-6 w-px bg-border" />
-        <ExportPopover state={state} format={format} setFormat={setFormat} />
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="secondary" size="icon" className="rounded-full" aria-label="Tool menu">
-              <EllipsisVertical />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuItem onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-              {theme === "dark" ? <Sun /> : <Moon />} {theme === "dark" ? "Light Theme" : "Dark Theme"}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={async () => {
-                await navigator.clipboard.writeText(`${location.origin}${location.pathname}#${encodeState(state)}`)
-                toast.success("Share link copied")
-              }}
-            >
-              <Link2 /> Copy share link
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onReset}>
-              <RotateCcw /> Start over
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <a href="https://github.com/Katastronaut/mesh-gradient-generator" target="_blank" rel="noreferrer">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.2.5-2.3 1.2-3.1-.1-.4-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.6.2 2.8.1 3.2.8.8 1.2 1.9 1.2 3.1 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z" />
-                </svg>
-                Source on GitHub
-              </a>
-            </DropdownMenuItem>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="Theme" className="relative">
+                  {/* sun in light mode, moon in dark mode (also when "system" resolves to it) */}
+                  <Sun className="scale-100 rotate-0 transition-transform dark:scale-0 dark:-rotate-90" />
+                  <Moon className="absolute scale-0 rotate-90 transition-transform dark:scale-100 dark:rotate-0" />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>Theme</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="end" className="w-36">
+            {themes.map(({ value, label, Icon }) => (
+              <DropdownMenuItem key={value} onClick={() => setTheme(value)}>
+                <Icon /> {label}
+                {theme === value && <Check className="ml-auto" />}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -231,73 +172,21 @@ function InfoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: b
         </DialogHeader>
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
           <li>
-            <b className="text-foreground">Generate New</b> creates a new palette and composition, <b className="text-foreground">Random</b>{" "}
-            under the canvas shuffles the color positions.
+            Pick <b className="text-foreground">Mesh</b>, <b className="text-foreground">Flow</b> or <b className="text-foreground">Shader</b> in the
+            toolbar under the canvas; <b className="text-foreground">Random</b> shuffles the color positions (a new frame for the Shader).
           </li>
           <li>Fill: pick presets, randomize, add up to {MAX_COLORS} colors, hide them with the eye or change their opacity.</li>
           <li>
             Tick <b className="text-foreground">Adjust color position</b> and drag the points on the canvas.
           </li>
-          <li>Drag a field's label (W, H, Grain, Blur …) left or right to scrub its value; arrow keys step, Shift ×10.</li>
+          <li>Drag a field's label (W, H, Intensity, Blur …) left or right to scrub its value; arrow keys step, Shift ×10.</li>
           <li>
-            Zoom with <b className="text-foreground">⌘ / ⇧ + scroll wheel</b> (or pinch), or from the zoom menu in the panel.
+            Zoom with <b className="text-foreground">⌘ / ⇧ + scroll wheel</b> (or pinch), or from the zoom menu at the top of the panel.
           </li>
-          <li>Your work is saved automatically in this browser; the URL is a share link.</li>
+          <li>The URL is a share link: it holds the current gradient.</li>
         </ul>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function ExportPopover({ state, format, setFormat }: { state: MeshState; format: ExportFormat; setFormat: (f: ExportFormat) => void }) {
-  const [busy, setBusy] = useState(false)
-  const { w, h } = exportSize(state, format)
-
-  const run = async () => {
-    if (format === "css") return
-    setBusy(true)
-    try {
-      await downloadExport(state, format)
-      toast.success("Downloaded – no watermark.")
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button className="rounded-full max-sm:size-9 max-sm:p-0 sm:px-4" aria-label="Export">
-          <Download /> <span className="max-sm:hidden">Export</span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 space-y-4">
-        <p className="text-sm font-semibold">Export Options</p>
-        <ToggleGroup type="single" variant="outline" value={format} onValueChange={(v) => v && setFormat(v as ExportFormat)} className="w-full">
-          {EXPORT_FORMATS.map((f) => (
-            <ToggleGroupItem key={f} value={f} className="flex-1 uppercase">
-              {f}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <p className="text-xs text-muted-foreground">
-          {format === "css"
-            ? `${w} × ${h} · CSS background, scales to any size`
-            : isVector(format)
-              ? `${w} × ${h}px · vector, scale doesn't apply`
-              : `${w} × ${h}px${state.scale !== 1 ? ` (${state.scale}x)` : ""} · size and scale in the panel`}
-        </p>
-        {format === "css" ? (
-          <CssCode state={state} />
-        ) : (
-          <Button className="w-full" onClick={run} disabled={busy}>
-            <Download /> {busy ? "Exporting…" : `Download ${format.toUpperCase()}`}
-          </Button>
-        )}
-      </PopoverContent>
-    </Popover>
   )
 }
 
@@ -306,7 +195,7 @@ function ExportPopover({ state, format, setFormat }: { state: MeshState; format:
 // ---------------------------------------------------------------------------
 
 const PAD_X = 96
-const PAD_Y = 200 // room for the Random button below the canvas
+const PAD_Y = 220 // room for the Random button and the style toolbar below the canvas
 
 function Workspace({
   state,
@@ -330,7 +219,12 @@ function Workspace({
   const areaRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const anchor = useRef<{ mx: number; my: number; fx: number; fy: number } | null>(null)
-  const svg = useMemo(() => buildSVG(state, "pv"), [state])
+  // screen pixels per canvas unit: keeps the preview's grain at least ~1 screen pixel
+  const pxPerUnit = scale * (window.devicePixelRatio || 1)
+  const svg = useMemo(() => {
+    const k = Math.min(1, PREVIEW_SHADER_MAX / Math.max(state.width, state.height))
+    return buildSVG(state, "pv", state.width, state.height, { w: state.width * k, h: state.height * k }, pxPerUnit)
+  }, [state, pxPerUnit])
   const w = state.width * scale
   const h = state.height * scale
 
@@ -403,7 +297,7 @@ function Workspace({
   return (
     <main ref={areaRef} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
       <div className="flex min-h-full min-w-full items-center justify-center" style={{ width: w + PAD_X, height: h + PAD_Y }}>
-        <div className="relative -translate-y-6">
+        <div className="relative -translate-y-10">
           <div className="rounded-[28px] bg-white p-3 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.25)] dark:bg-neutral-800">
             <div
               ref={canvasRef}
@@ -412,7 +306,7 @@ function Workspace({
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           </div>
-          {adjust && (
+          {adjust && state.style !== "shader" && (
             <div className="pointer-events-none absolute inset-3">
               {state.shapes.map((b) => (
                 <button
