@@ -20,8 +20,11 @@ import { MAX_COLORS, type MeshState, decodeState, defaultState, encodeState, gen
 import { CssCode } from "@/components/css-code"
 import { EXPORT_FORMATS, downloadExport, exportSize, isVector } from "@/lib/export"
 import { buildSVG } from "@/lib/render"
+import { shaderImage } from "@/lib/shader"
 
 const STORAGE_KEY = "mesh-gradient-generator:state"
+/** Long side of the shader style's preview image (exports render at full size). */
+const PREVIEW_SHADER_PX = 1600
 const MIN_SCALE = 0.02
 const MAX_SCALE = 4
 
@@ -40,8 +43,8 @@ export default function App() {
   const [adjust, setAdjust] = useState(false)
   const [format, setFormat] = useState<ExportFormat>("png")
   const [helpOpen, setHelpOpen] = useState(false)
-  // zoom: null = "zoom to fit", otherwise the absolute display scale (1 = 100 %)
-  const [zoom, setZoom] = useState<number | null>(null)
+  // zoom: null = "zoom to fit", otherwise the absolute display scale (1 = 100 %); the page always opens at 100 %
+  const [zoom, setZoom] = useState<number | null>(1)
   const [fitScale, setFitScale] = useState(0.3)
   const scale = zoom ?? fitScale
   const patch = useCallback((p: Partial<MeshState>, record = true) => set((s) => ({ ...s, ...p }), record), [set])
@@ -52,8 +55,14 @@ export default function App() {
   )
   const zoomTo = useCallback((pct: number | "fit") => setZoom(pct === "fit" ? null : pct / 100), [])
 
-  // a new canvas size starts fitted again, like selecting a frame in Figma
-  useEffect(() => setZoom(null), [state.width, state.height])
+  // a new canvas size starts fitted again, like selecting a frame in Figma (not on load: that opens at 100 %)
+  const lastSize = useRef(`${state.width}x${state.height}`)
+  useEffect(() => {
+    const size = `${state.width}x${state.height}`
+    if (size === lastSize.current) return
+    lastSize.current = size
+    setZoom(null)
+  }, [state.width, state.height])
 
   // autosave + share link (no account needed)
   useEffect(() => {
@@ -330,7 +339,25 @@ function Workspace({
   const areaRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
   const anchor = useRef<{ mx: number; my: number; fx: number; fy: number } | null>(null)
-  const svg = useMemo(() => buildSVG(state, "pv"), [state])
+  const svg = useMemo(() => buildSVG(state, "pv", state.width, state.height, PREVIEW_SHADER_PX), [state])
+  // Shader style: swap in a new preview only once its image is decoded, so scrubbing never flashes blank
+  const [shown, setShown] = useState(svg)
+  const seq = useRef({ asked: 0, shown: 0 })
+  useEffect(() => {
+    if (state.style !== "shader") return
+    const n = ++seq.current.asked
+    const img = new Image()
+    img.src = shaderImage(state, PREVIEW_SHADER_PX)
+    img
+      .decode()
+      .catch(() => {})
+      .then(() => {
+        if (n < seq.current.shown) return
+        seq.current.shown = n
+        setShown(svg)
+      })
+  }, [svg, state])
+  const markup = state.style === "shader" ? shown : svg
   const w = state.width * scale
   const h = state.height * scale
 
@@ -372,11 +399,17 @@ function Workspace({
 
   useLayoutEffect(() => {
     const el = areaRef.current
+    if (!el) return
     const a = anchor.current
-    if (!el || !a) return
-    el.scrollLeft = a.fx * el.scrollWidth - a.mx
-    el.scrollTop = a.fy * el.scrollHeight - a.my
-    anchor.current = null
+    if (a) {
+      el.scrollLeft = a.fx * el.scrollWidth - a.mx
+      el.scrollTop = a.fy * el.scrollHeight - a.my
+      anchor.current = null
+    } else {
+      // zoom from the menu or on load (100 %): keep the canvas centred
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2
+    }
   }, [scale])
 
   const startDrag = (e: React.PointerEvent<HTMLButtonElement>, id: string) => {
@@ -409,7 +442,7 @@ function Workspace({
               ref={canvasRef}
               className="relative overflow-hidden rounded-2xl [&>svg]:block [&>svg]:size-full"
               style={{ width: w, height: h }}
-              dangerouslySetInnerHTML={{ __html: svg }}
+              dangerouslySetInnerHTML={{ __html: markup }}
             />
           </div>
           {adjust && (

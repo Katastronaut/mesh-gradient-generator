@@ -21,8 +21,10 @@ export type GrainType = "svg" | "image" | "soft"
  * mesh: the reference tool's pipeline – straight quadrilaterals, one shared blur.
  * flow: shader-like – curved shapes, each with its own edge softness, so crisp
  *       folds sit next to glows that span the canvas.
+ * shader: a WebGL colour field – colour points blended in OKLab through a warped
+ *       noise field, with optional swirl and lit relief (see shader.ts). Static.
  */
-export type RenderStyle = "mesh" | "flow"
+export type RenderStyle = "mesh" | "flow" | "shader"
 
 export type MeshState = {
   colors: string[] // #rrggbb or #rrggbbaa
@@ -35,6 +37,12 @@ export type MeshState = {
   contrast: number // 100 … 200
   brightness: number // 100 … 200
   hue: number // 0 … 360
+  // shader style only
+  warp: number // 0 … 100: how far the noise field bends the colours
+  swirl: number // 0 … 100: twist around the centre
+  detail: number // 0 … 100: noise frequency, from broad waves to fine ripples
+  relief: number // 0 … 100: 3D lighting of the folds
+  seed: number // noise seed, new on every Random
   width: number
   height: number
   lockRatio: boolean
@@ -245,8 +253,30 @@ export function makeFlowShapes(w: number, h: number, colorCount: number, count =
   return [glow(), glow(), ...Array.from({ length: folds }, fold), ...Array.from({ length: count - 2 - folds }, glow)]
 }
 
+/**
+ * Shader composition: colour points on a jittered grid, each colour used at
+ * least once where there are enough points. A point is stored as a tiny diamond
+ * so it moves and drags like the other styles' shapes; `soft` is its weight.
+ */
+export function makeShaderShapes(w: number, h: number, colorCount: number, count = SHAPE_COUNT): Shape[] {
+  const cols = w >= h ? 3 : 2
+  const rows = Math.ceil(count / cols)
+  const cells = shuffle(Array.from({ length: cols * rows }, (_, i) => i)).slice(0, count)
+  const colors = shuffle(Array.from({ length: count }, (_, i) => (i < colorCount ? i : Math.floor(Math.random() * colorCount))))
+  const d = 0.02
+  return cells.map((cell, i) => {
+    const cx = ((cell % cols) + rand(0.15, 0.85)) / cols
+    const cy = (Math.floor(cell / cols) + rand(0.15, 0.85)) / rows
+    return { id: uid(), color: colors[i], pts: [cx, cy - d, cx - d, cy, cx, cy + d, cx + d, cy], soft: rand(0.5, 1) }
+  })
+}
+
 export const composeShapes = (style: RenderStyle, w: number, h: number, colorCount: number) =>
-  style === "flow" ? makeFlowShapes(w, h, colorCount) : makeShapes(w, h, colorCount)
+  style === "flow" ? makeFlowShapes(w, h, colorCount) : style === "shader" ? makeShaderShapes(w, h, colorCount) : makeShapes(w, h, colorCount)
+
+export const newSeed = () => Math.floor(Math.random() * 990_000)
+
+export const DEFAULT_SHADER = { warp: 45, swirl: 20, detail: 30, relief: 25 }
 
 /** Centre of a shape's bounding box – where its handle sits in "Adjust color position". */
 export function shapeCenter(sh: Shape) {
@@ -263,7 +293,7 @@ export function moveShape(sh: Shape, cx: number, cy: number): Shape {
 }
 
 /** "Random" under the canvas: a new composition with the current colours. */
-export const shuffleShapes = (s: MeshState): MeshState => ({ ...s, shapes: composeShapes(s.style, s.width, s.height, s.colors.length) })
+export const shuffleShapes = (s: MeshState): MeshState => ({ ...s, shapes: composeShapes(s.style, s.width, s.height, s.colors.length), seed: newSeed() })
 
 /** New palette: shapes keep their colour slot; slots that no longer exist get a random colour. */
 export function withColors(s: MeshState, colors: string[]): MeshState {
@@ -307,6 +337,8 @@ export function defaultState(): MeshState {
     grain: 0.12,
     grainType: "soft",
     style: "flow",
+    ...DEFAULT_SHADER,
+    seed: newSeed(),
     width: 2000,
     height: 1000,
     lockRatio: true,
@@ -318,12 +350,13 @@ export function defaultState(): MeshState {
  * "Generate New", as in the reference: another preset palette in shuffled order,
  * random blur 30–80, grain 0–0.5, contrast and brightness 100–120, hue 0,
  * and a new composition. Flow style uses blur 70–100 (its shapes scale that
- * from 0.18× to 2×) and, with Soft Noise, a fine grain of 0.05–0.25.
+ * from 0.18× to 2×) and, with Soft Noise, a fine grain of 0.05–0.25. Shader
+ * style also gets new warp, swirl, detail, relief and seed.
  */
 export function generateNew(s: MeshState): MeshState {
   const current = JSON.stringify(s.colors)
-  // Flow favours close-hue palettes (the last six presets), which suit its soft folds
-  const pool = s.style === "flow" && Math.random() < 0.6 ? PALETTES.slice(-6) : PALETTES
+  // Flow and Shader favour close-hue palettes (the last six presets), which suit their soft folds
+  const pool = s.style !== "mesh" && Math.random() < 0.6 ? PALETTES.slice(-6) : PALETTES
   const others = pool.filter((p) => JSON.stringify(p) !== current)
   const colors = shuffle(pick(others.length ? others : pool))
   const between = (a: number, b: number) => Math.round(a + Math.random() * (b - a))
@@ -332,7 +365,9 @@ export function generateNew(s: MeshState): MeshState {
     colors,
     hidden: colors.map(() => false),
     shapes: composeShapes(s.style, s.width, s.height, colors.length),
-    blur: s.style === "flow" ? between(70, 100) : between(30, 80),
+    blur: s.style === "flow" ? between(70, 100) : s.style === "shader" ? between(35, 90) : between(30, 80),
+    ...(s.style === "shader" && { warp: between(15, 75), swirl: Math.random() < 0.4 ? 0 : between(10, 60), detail: between(10, 60), relief: Math.random() < 0.3 ? 0 : between(10, 70) }),
+    seed: newSeed(),
     grain: s.grainType === "soft" ? between(5, 25) / 100 : between(0, 50) / 100,
     contrast: between(100, 120),
     brightness: between(100, 120),
@@ -358,6 +393,7 @@ export function encodeState(s: MeshState): string {
     ct: s.contrast,
     br: s.brightness,
     h: s.hue,
+    ...(s.style === "shader" && { sw: s.warp, ss: s.swirl, sd: s.detail, sr: s.relief, se: s.seed }),
     w: s.width,
     ht: s.height,
     l: s.lockRatio ? 1 : 0,
@@ -383,11 +419,16 @@ export function decodeState(str: string): MeshState | null {
       shapes,
       grain: c.g ?? d.grain,
       grainType: c.gt === "image" || c.gt === "soft" ? c.gt : "svg",
-      style: c.st === "flow" ? "flow" : "mesh", // links from before the Flow style keep their look
+      style: c.st === "flow" || c.st === "shader" ? c.st : "mesh", // links from before the Flow style keep their look
       blur: c.bl ?? d.blur,
       contrast: c.ct ?? d.contrast,
       brightness: c.br ?? d.brightness,
       hue: c.h ?? d.hue,
+      warp: c.sw ?? d.warp,
+      swirl: c.ss ?? d.swirl,
+      detail: c.sd ?? d.detail,
+      relief: c.sr ?? d.relief,
+      seed: c.se ?? d.seed,
       width: c.w ?? d.width,
       height: c.ht ?? d.height,
       lockRatio: c.l !== 0,

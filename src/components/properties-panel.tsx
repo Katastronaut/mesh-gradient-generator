@@ -32,6 +32,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   DEFAULT_FILTERS,
+  DEFAULT_SHADER,
+  type RenderStyle,
   composeShapes,
   MAX_COLORS,
   MIN_COLORS,
@@ -40,6 +42,7 @@ import {
   RATIOS,
   SIZE_PRESETS,
   addColor,
+  newSeed,
   randomColors,
   removeColor,
   shuffleColors,
@@ -135,6 +138,7 @@ export function PropertiesPanel(props: Props) {
 
         <LayoutSection {...props} />
         <FillSection {...props} />
+        {state.style === "shader" && <ShaderSection {...props} />}
         <EffectsSection {...props} />
         <ExportSection {...props} />
       </div>
@@ -331,7 +335,51 @@ function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
   )
 }
 
+const STYLES: { value: RenderStyle; label: string; hint: string }[] = [
+  { value: "shader", label: "Shader", hint: "Warped color field with swirl and 3D relief" },
+  { value: "flow", label: "Flow", hint: "Curved shapes, crisp folds and wide glows" },
+  { value: "mesh", label: "Mesh", hint: "Angular shapes, one shared blur" },
+]
+
+function ShaderSection({ state, patch, checkpoint }: Props) {
+  const field = (key: "warp" | "swirl" | "detail" | "relief", prefix: string, title: string) => (
+    <NumberField
+      prefix={prefix}
+      title={`${title} – drag to adjust`}
+      value={Math.round(state[key])}
+      min={0}
+      max={100}
+      unit="%"
+      onScrubStart={checkpoint}
+      onChange={(v, r) => patch({ [key]: v }, r)}
+    />
+  )
+  return (
+    <PanelSection
+      title="Shader"
+      actions={
+        <>
+          <PanelIcon label="New noise seed" onClick={() => patch({ seed: newSeed() })}>
+            <Dices />
+          </PanelIcon>
+          <PanelIcon label="Reset shader" onClick={() => patch({ ...DEFAULT_SHADER })}>
+            <RefreshCcw />
+          </PanelIcon>
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 items-center gap-2">
+        {field("warp", "Warp", "Warp")}
+        {field("swirl", "Swirl", "Swirl")}
+        {field("detail", "Detail", "Detail")}
+        {field("relief", "Relief", "Relief")}
+      </div>
+    </PanelSection>
+  )
+}
+
 function EffectsSection({ state, patch, checkpoint }: Props) {
+  const shader = state.style === "shader"
   return (
     <PanelSection
       title="Effects"
@@ -374,7 +422,7 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
           onScrubStart={checkpoint}
           onChange={(v, r) => patch({ grain: v / 100 }, r)}
         />
-        <NumberField prefix="Blur" title="Blur – drag to adjust" value={Math.round(state.blur)} min={0} max={100} unit="%" onScrubStart={checkpoint} onChange={(v, r) => patch({ blur: v }, r)} />
+        <NumberField prefix={shader ? "Soft" : "Blur"} title={shader ? "Softness of the color blend – drag to adjust" : "Blur – drag to adjust"} value={Math.round(state.blur)} min={0} max={100} unit="%" onScrubStart={checkpoint} onChange={(v, r) => patch({ blur: v }, r)} />
         <NumberField
           prefix="Contrast"
           title="Contrast – drag to adjust"
@@ -417,25 +465,20 @@ function EffectsSection({ state, patch, checkpoint }: Props) {
           <DropdownMenuTrigger asChild>
             <SelectButton className="col-span-2" title="Render style">
               <span className="text-muted-foreground">Style</span>
-              {state.style === "flow" ? "Flow" : "Mesh"}
+              {STYLES.find((st) => st.value === state.style)?.label}
             </SelectButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-60 text-xs">
             <DropdownMenuLabel className="text-[11px]">Render style</DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => patch({ style: "flow", shapes: composeShapes("flow", state.width, state.height, state.colors.length) })}>
-              <div>
-                Flow
-                <div className="text-[11px] text-muted-foreground">Curved shapes, crisp folds and wide glows</div>
-              </div>
-              {state.style === "flow" && <Check className="ml-auto" />}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => patch({ style: "mesh", shapes: composeShapes("mesh", state.width, state.height, state.colors.length) })}>
-              <div>
-                Mesh
-                <div className="text-[11px] text-muted-foreground">Angular shapes, one shared blur</div>
-              </div>
-              {state.style === "mesh" && <Check className="ml-auto" />}
-            </DropdownMenuItem>
+            {STYLES.map((st) => (
+              <DropdownMenuItem key={st.value} onClick={() => patch({ style: st.value, shapes: composeShapes(st.value, state.width, state.height, state.colors.length) })}>
+                <div>
+                  {st.label}
+                  <div className="text-[11px] text-muted-foreground">{st.hint}</div>
+                </div>
+                {state.style === st.value && <Check className="ml-auto" />}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

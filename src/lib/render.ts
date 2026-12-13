@@ -1,4 +1,5 @@
 import type { MeshState } from "./mesh"
+import { shaderImage } from "./shader"
 
 // filter values are written unrounded, exactly as the reference computes them
 const f = (n: number) => +n.toPrecision(12)
@@ -84,7 +85,11 @@ function smoothPath(p: number[]) {
  */
 export const flowBlur = (std: number, soft: number) => std * 0.18 * Math.pow(2 / 0.18, soft)
 
-export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s.height) {
+/**
+ * `shaderPx` caps the long side of the shader style's embedded image (the preview
+ * uses a smaller one; exports render at their output size).
+ */
+export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s.height, shaderPx = Math.max(outW, outH)) {
   const { width: w, height: h } = s
   const id = (n: string) => `${idPrefix}-${n}`
   const visible = (i: number) => s.colors[i] && !s.hidden[i]
@@ -100,6 +105,7 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
 
   const std = (0.05 + (s.blur / 100) * 0.1) * w
   const flow = s.style === "flow"
+  const shader = s.style === "shader"
   let flowShapes = ""
   let flowDefs = ""
   if (flow) {
@@ -128,7 +134,9 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
     `<g${hasHue ? ` filter="url(#${id("hue")})"` : ""}>`,
     `<g${hasContrast ? ` filter="url(#${id("contrast")})"` : ""}>`,
     `<g${hasBright ? ` filter="url(#${id("brightness")})"` : ""}>`,
-    flow
+    shader
+      ? `<image xlink:href="${shaderImage(s, shaderPx)}" width="${w}" height="${h}" preserveAspectRatio="none"/>`
+      : flow
       ? `<rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${flowShapes}`
       : `<g filter="url(#${id("blur")})"><rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${shapes}</g>`,
     `</g></g></g>`,
@@ -157,7 +165,7 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
       ? `<pattern id="${id("noise-tile")}" x="0" y="0" width="${tile}" height="${tile}" patternUnits="userSpaceOnUse"><image href="${noiseImage()}" xlink:href="${noiseImage()}" width="${tile}" height="${tile}"/></pattern>`
       : "",
     flowDefs,
-    flow ? "" : `<filter id="${id("blur")}" x="${f(-std)}" y="${f(-std)}" width="${f(w + 2 * std)}" height="${f(h + 2 * std)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
+    flow || shader ? "" : `<filter id="${id("blur")}" x="${f(-std)}" y="${f(-std)}" width="${f(w + 2 * std)}" height="${f(h + 2 * std)}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">` +
       // flood + blend first, like the reference: browsers then blur in the same precision
       `<feFlood flood-opacity="0" result="bg"/><feBlend mode="normal" in="SourceGraphic" in2="bg" result="shape"/>` +
       `<feGaussianBlur stdDeviation="${f(std)}"/></filter>`,

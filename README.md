@@ -15,19 +15,20 @@ Built to match the workflow of the MagicPattern mesh gradient tool, minus the lo
   - **Randomize colors** and **Choose Palette** (20 presets)
   - **Adjust color position**: drag every color point on the canvas, even outside the canvas edges
   - Round shuffle button under the canvas for new positions
+- **Render styles**: *Flow* (curved shapes, crisp folds and wide glows), *Mesh* (angular shapes, one shared blur) and *Shader*: a WebGL color field (our own shader, no third-party gradient library) where the color points blend in OKLab through a warped noise field, with **Warp**, **Swirl**, **Detail** and **Relief** (3D lighting of the folds) controls and a new noise seed on every Random. Static, not animated.
 - **Filters**: grain (type *Noise Image* or *SVG Filter*), blur, contrast, brightness, hue (with 0/15/30/45/60/90° shortcuts), reset
 - **Canvas size**: social-media size presets (Facebook, Instagram, YouTube, X, LinkedIn, wallpapers), width/height with aspect lock, scale 0.5x/1x/2x, 15 ratios, vertical/horizontal orientation
 - **Export** as PNG, JPG or SVG at any size, **no watermark and no login**
 - Figma-style properties panel (Design · Canvas · Layout · Fill · Effects · Export): drag a field label to scrub its value, arrow keys step (Shift ×10)
 - **Random** button under the canvas shuffles the color positions
-- Zoom with **⌘ / ⇧ + scroll wheel** (or pinch), or from the zoom menu in the panel
+- The canvas opens at 100 % zoom; zoom with **⌘ / ⇧ + scroll wheel** (or pinch), or from the zoom menu in the panel
 - Undo/redo, light/dark theme, autosave in the browser, share link in the URL
 
 ## Tech
 
 - [React 19](https://react.dev) + TypeScript + [Vite](https://vite.dev)
 - [shadcn/ui](https://ui.shadcn.com) (Radix, Nova style) + [Tailwind CSS 4](https://tailwindcss.com)
-- Rendering: a single SVG (organic blobs + Gaussian blur + color filters + grain) is used for the preview and for every export, so the download is identical to what you see
+- Rendering: a single SVG (organic blobs + Gaussian blur + color filters + grain) is used for the preview and for every export, so the download is identical to what you see. The Shader style renders its color field with a small WebGL fragment shader written for this project and embeds it in that same SVG as an image
 
 ## Development
 
