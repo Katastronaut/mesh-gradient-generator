@@ -37,8 +37,7 @@ export function buildCSS(s: MeshState) {
   return [
     `.mesh-gradient {`,
     `  aspect-ratio: ${s.width} / ${s.height};`,
-    // the shader style is transparent around its ribbon
-    s.style === "shader" ? "" : `  background-color: ${bg.slice(0, 7)};`,
+    `  background-color: ${bg.slice(0, 7)};`,
     `  background-image: url("${svgDataUri(buildSVG(s, "mg", s.width, s.height, CSS_SHADER_PX))}");`,
     `  background-size: 100% 100%;`,
     `}`,

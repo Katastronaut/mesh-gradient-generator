@@ -15,7 +15,7 @@ Built to match the workflow of the MagicPattern mesh gradient tool, minus the lo
   - **Randomize colors** and **Choose Palette** (20 presets)
   - **Adjust color position**: drag every color point on the canvas, even outside the canvas edges
   - Round shuffle button under the canvas for new positions
-- **Render styles**: *Flow* (curved shapes, crisp folds and wide glows), *Mesh* (angular shapes, one shared blur) and *Shader*: a 3D sheet rendered with WebGL, bent by noise and colored from the first three colors by position and depth, so it runs into vivid reds, golds and cyans; transparent around the sheet. Controls: **Strength**, **Density**, **Time** (Random picks a new one), **Light**, object **Position** and **Rotation**, and a **Camera** with distance, zoom, azimuth and polar angle. Static, not animated.
+- **Render styles**: *Flow* (curved shapes, crisp folds and wide glows), *Mesh* (angular shapes, one shared blur) and *Shader*: a 3D sheet rendered with WebGL, bent by noise and colored from the first three colors by position and depth, so it runs into vivid reds, golds and cyans; the sheet always fills the canvas. Controls: **Strength**, **Density**, **Time** (Random picks a new one), **Light**, object **Position** and **Rotation**, and a **Camera** with distance, zoom, azimuth and polar angle. Static, not animated.
 - **Filters**: grain (type *Noise Image* or *SVG Filter*), blur, contrast, brightness, hue (with 0/15/30/45/60/90° shortcuts), reset
 - **Canvas size**: social-media size presets (Facebook, Instagram, YouTube, X, LinkedIn, wallpapers), width/height with aspect lock, scale 0.5x/1x/2x, 15 ratios, vertical/horizontal orientation
 - **Export** as PNG, JPG or SVG at any size, **no watermark and no login**

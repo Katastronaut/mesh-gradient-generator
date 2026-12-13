@@ -12,16 +12,19 @@ import type { MeshState } from "./mesh"
 // the palette away from the third colour (orange → red, beige → gold), and
 // where it is pushed far forward it runs past the third colour (lilac → cyan).
 // An ambient light scales the result. The object is placed and turned in the
-// scene and seen by an orbit camera (distance, azimuth, polar angle, zoom);
-// around the sheet the image is transparent.
+// scene and seen by an orbit camera (distance, azimuth, polar angle, zoom).
+// The sheet reaches far past the picture, so it fills the canvas like the
+// other styles.
 //
 // All code here (noise, geometry, matrices, shaders) is written for this
 // project. The result is a PNG that render.ts embeds in the SVG pipeline, so
 // filters, grain and every export work as for the other styles.
 // ---------------------------------------------------------------------------
 
-const ROWS = 384
-const HALF = 5 // the sheet spans -5 … 5
+// the sheet reaches far past the picture, so it always fills the canvas
+const ROWS = 2000
+const HALF = 60
+const SIDE = 5 // the noise is sampled at x = ±5, the sheet's original sides
 const FOV = 45
 // noise sampling scale and output scale (our noise ≈ ±1 at the extremes)
 const NOISE_SCALE = 0.43
@@ -168,11 +171,16 @@ function setup(): GL | null {
   gl.useProgram(prog)
 
   // the sheet: two points per row, ROWS rows; positions are filled in per render
-  const idx = new Uint16Array(ROWS * 6)
-  for (let r = 0; r < ROWS; r++) idx.set([2 * r, 2 * r + 1, 2 * r + 2, 2 * r + 1, 2 * r + 3, 2 * r + 2], r * 6)
+  // four points per row (-HALF, -SIDE, SIDE, HALF), three quads per row
+  const idx = new Uint16Array(ROWS * 18)
+  for (let r = 0, k = 0; r < ROWS; r++)
+    for (let c = 0; c < 3; c++, k += 6) {
+      const a = r * 4 + c
+      idx.set([a, a + 1, a + 4, a + 1, a + 5, a + 4], k)
+    }
   const vbo = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
-  gl.bufferData(gl.ARRAY_BUFFER, (ROWS + 1) * 2 * 3 * 4, gl.DYNAMIC_DRAW)
+  gl.bufferData(gl.ARRAY_BUFFER, (ROWS + 1) * 4 * 3 * 4, gl.DYNAMIC_DRAW)
   const aPos = gl.getAttribLocation(prog, "aPos")
   gl.enableVertexAttribArray(aPos)
   gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0)
@@ -212,7 +220,7 @@ export function shaderColors(s: MeshState) {
 
 /**
  * Renders the sheet at (up to) `maxPx` on the long side and returns a PNG data
- * URL, transparent around the sheet. Results are cached, so changing a filter
+ * URL that always fills the canvas. Results are cached, so changing a filter
  * does not re-render.
  */
 export function shaderImage(s: MeshState, maxPx: number): string {
@@ -232,7 +240,9 @@ export function shaderImage(s: MeshState, maxPx: number): string {
   if (g) {
     const { gl, loc } = g
     gl.viewport(0, 0, w, h)
-    gl.clearColor(0, 0, 0, 0)
+    // behind the sheet (only seen if it is turned edge-on): the first colour, as in the other styles
+    const [br, bgc, bb] = rgb(c1)
+    gl.clearColor(br, bgc, bb, 1)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 
     const deg = Math.PI / 180
@@ -241,16 +251,17 @@ export function shaderImage(s: MeshState, maxPx: number): string {
     const th = s.azimuth * deg
     const ph = Math.min(179.9, Math.max(0.1, s.polar)) * deg
     const eye: V3 = [r * Math.sin(ph) * Math.sin(th), r * Math.cos(ph), r * Math.sin(ph) * Math.cos(th)]
-    const viewProj = mul(perspective(FOV, Math.max(0.01, s.zoom), w / h, 0.1, r + 50), lookAtOrigin(eye))
+    const viewProj = mul(perspective(FOV, Math.max(0.01, s.zoom), w / h, 0.1, r + 4 * HALF), lookAtOrigin(eye))
 
-    // push every sheet point off its plane by noise; time moves through the noise
-    const verts = new Float32Array((ROWS + 1) * 2 * 3)
+    // push the sheet off its plane by noise sampled at its two sides (x = ±5): each row is the
+    // straight line between those two points, and stays level past them, so the sheet fills the canvas
+    const verts = new Float32Array((ROWS + 1) * 4 * 3)
+    const push = (x: number, y: number) => NOISE_GAIN * noise3(NOISE_SCALE * x * s.density + s.time, NOISE_SCALE * y * s.density + s.time, s.time) * s.strength
     for (let r = 0; r <= ROWS; r++) {
       const y = -HALF + (2 * HALF * r) / ROWS
-      for (const [i, x] of [-HALF, HALF].entries()) {
-        const n = noise3(NOISE_SCALE * x * s.density + s.time, NOISE_SCALE * y * s.density + s.time, s.time)
-        verts.set([x, y, NOISE_GAIN * n * s.strength], (r * 2 + i) * 3)
-      }
+      const zl = push(-SIDE, y)
+      const zr = push(SIDE, y)
+      verts.set([-HALF, y, zl, -SIDE, y, zl, SIDE, y, zr, HALF, y, zr], r * 12)
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo)
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, verts)
