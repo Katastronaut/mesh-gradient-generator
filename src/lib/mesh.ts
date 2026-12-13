@@ -423,7 +423,8 @@ export function encodeState(s: MeshState): string {
     ct: s.contrast,
     br: s.brightness,
     h: s.hue,
-    ...(s.style === "shader" && { s: SHADER_KEYS.map((k) => s[k]) }),
+    // stored by name: earlier shader versions saved a list ("s") in another layout, which is ignored
+    ...(s.style === "shader" && { sh: Object.fromEntries(SHADER_KEYS.map((k) => [k, s[k]])) }),
     w: s.width,
     ht: s.height,
     l: s.lockRatio ? 1 : 0,
@@ -434,9 +435,14 @@ export function encodeState(s: MeshState): string {
 
 const SHADER_KEYS = Object.keys(DEFAULT_SHADER) as (keyof typeof DEFAULT_SHADER)[]
 
-function shaderFrom(a: unknown, d: MeshState) {
-  const list = Array.isArray(a) ? a : []
-  return Object.fromEntries(SHADER_KEYS.map((k, i) => [k, typeof list[i] === "number" ? list[i] : d[k]])) as typeof DEFAULT_SHADER
+function shaderFrom(o: unknown, d: MeshState) {
+  const named = o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>) : {}
+  return Object.fromEntries(
+    SHADER_KEYS.map((k) => {
+      const v = named[k]
+      return [k, typeof v === "number" && Number.isFinite(v) ? v : d[k]]
+    }),
+  ) as typeof DEFAULT_SHADER
 }
 
 export function decodeState(str: string): MeshState | null {
@@ -461,7 +467,7 @@ export function decodeState(str: string): MeshState | null {
       contrast: c.ct ?? d.contrast,
       brightness: c.br ?? d.brightness,
       hue: c.h ?? d.hue,
-      ...shaderFrom(c.s, d),
+      ...shaderFrom(c.sh, d),
       width: c.w ?? d.width,
       height: c.ht ?? d.height,
       lockRatio: c.l !== 0,
