@@ -353,8 +353,6 @@ const SHADER_GROUPS: { title: string; fields: ShaderField[] }[] = [
     fields: [
       { key: "strength", prefix: "Strength", title: "Noise push of the sheet", min: 0, max: 10, step: 0.1 },
       { key: "density", prefix: "Density", title: "Noise density", min: 0, max: 10, step: 0.1 },
-      { key: "time", prefix: "Time", title: "Where in the noise the sheet sits – Random picks a new one", min: 0, max: 100, step: 0.1 },
-      { key: "light", prefix: "Light", title: "Light intensity", min: 0, max: 3, step: 0.1 },
     ],
   },
   {
@@ -377,7 +375,6 @@ const SHADER_GROUPS: { title: string; fields: ShaderField[] }[] = [
     title: "Camera",
     fields: [
       { key: "distance", prefix: "Distance", title: "Camera distance", min: 0.5, max: 30, step: 0.1 },
-      { key: "zoom", prefix: "Zoom", title: "Camera zoom", min: 0.1, max: 30, step: 0.1 },
       { key: "azimuth", prefix: "Azimuth", title: "Camera azimuth angle", min: 0, max: 360, step: 1, unit: "°" },
       { key: "polar", prefix: "Polar", title: "Camera polar angle", min: 0, max: 180, step: 1, unit: "°" },
     ],
@@ -390,7 +387,7 @@ function ShaderSection({ state, patch, checkpoint }: Props) {
       title="Shader"
       actions={
         <>
-          <PanelIcon label="New time" onClick={() => patch({ time: newTime() })}>
+          <PanelIcon label="New variation" onClick={() => patch({ time: newTime() })}>
             <Dices />
           </PanelIcon>
           <PanelIcon label="Reset shader" onClick={() => patch({ ...DEFAULT_SHADER })}>

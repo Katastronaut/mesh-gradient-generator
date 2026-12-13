@@ -50,8 +50,6 @@ export type MeshState = {
   distance: number // camera distance
   azimuth: number // camera azimuth, degrees
   polar: number // camera polar angle, degrees
-  zoom: number // camera zoom
-  light: number // ambient light intensity
   width: number
   height: number
   lockRatio: boolean
@@ -295,11 +293,9 @@ export const DEFAULT_SHADER = {
   rotX: 0,
   rotY: 10,
   rotZ: 50,
-  distance: 13,
+  distance: 4.6,
   azimuth: 180,
   polar: 90,
-  zoom: 1,
-  light: 1.2,
 }
 
 export const newTime = () => Math.round(Math.random() * 1000) / 10

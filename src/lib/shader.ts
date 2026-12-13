@@ -26,6 +26,7 @@ const ROWS = 2000
 const HALF = 60
 const SIDE = 5 // the noise is sampled at x = ±5, the sheet's original sides
 const FOV = 45
+const LIGHT = 1.2 * 0.8 // ambient light 1.2 on a surface that reflects 80 % diffusely
 // noise sampling scale and output scale (our noise ≈ ±1 at the extremes)
 const NOISE_SCALE = 0.43
 const NOISE_GAIN = 2 * 0.75
@@ -230,7 +231,7 @@ export function shaderImage(s: MeshState, maxPx: number): string {
   const w = Math.max(1, Math.round(s.width * k))
   const h = Math.max(1, Math.round(s.height * k))
   const [c1, c2, c3] = shaderColors(s)
-  const key = JSON.stringify([w, h, c1, c2, c3, s.strength, s.density, s.time, s.posX, s.posY, s.posZ, s.rotX, s.rotY, s.rotZ, s.distance, s.azimuth, s.polar, s.zoom, s.light])
+  const key = JSON.stringify([w, h, c1, c2, c3, s.strength, s.density, s.time, s.posX, s.posY, s.posZ, s.rotX, s.rotY, s.rotZ, s.distance, s.azimuth, s.polar])
   const hit = results.get(key)
   if (hit) return hit
 
@@ -251,7 +252,7 @@ export function shaderImage(s: MeshState, maxPx: number): string {
     const th = s.azimuth * deg
     const ph = Math.min(179.9, Math.max(0.1, s.polar)) * deg
     const eye: V3 = [r * Math.sin(ph) * Math.sin(th), r * Math.cos(ph), r * Math.sin(ph) * Math.cos(th)]
-    const viewProj = mul(perspective(FOV, Math.max(0.01, s.zoom), w / h, 0.1, r + 4 * HALF), lookAtOrigin(eye))
+    const viewProj = mul(perspective(FOV, 1, w / h, 0.1, r + 4 * HALF), lookAtOrigin(eye))
 
     // push the sheet off its plane by noise sampled at its two sides (x = ±5): each row is the
     // straight line between those two points, and stays level past them, so the sheet fills the canvas
@@ -271,7 +272,7 @@ export function shaderImage(s: MeshState, maxPx: number): string {
     gl.uniform3fv(loc("uA"), rgb(c1))
     gl.uniform3fv(loc("uB"), rgb(c2))
     gl.uniform3fv(loc("uC"), rgb(c3))
-    gl.uniform1f(loc("uLight"), s.light * 0.8)
+    gl.uniform1f(loc("uLight"), LIGHT)
     gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_SHORT, 0)
   }
   const url = c.toDataURL("image/png")
