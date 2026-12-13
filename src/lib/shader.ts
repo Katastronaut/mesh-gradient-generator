@@ -273,14 +273,17 @@ export function shaderImage(s: MeshState, maxPx: number): string {
     const eye: V3 = [r * Math.sin(ph) * Math.sin(th), r * Math.cos(ph), r * Math.sin(ph) * Math.cos(th)]
     const viewProj = mul(perspective(FOV, 1, w / h, 0.1, r + 4 * HALF), lookAtOrigin(eye))
 
-    // push the sheet off its plane by noise sampled at its two sides (x = ±5): each row is the
-    // straight line between those two points, and stays level past them, so the sheet fills the canvas
+    // push the 10 × 10 sheet off its plane by noise sampled at its two sides (x = ±5): each row is
+    // the straight line between those two points. Past the sheet the rows stay level and the end
+    // rows repeat, so the sheet fills the canvas without adding folds of its own
     const verts = new Float32Array((ROWS + 1) * 4 * 3)
     const push = (x: number, y: number) => NOISE_GAIN * noise3(NOISE_SCALE * x * s.density + s.time, NOISE_SCALE * y * s.density + s.time, s.time) * s.strength
     for (let r = 0; r <= ROWS; r++) {
       const y = (r - ROWS / 2) * STEP
-      const zl = push(-SIDE, y)
-      const zr = push(SIDE, y)
+      // past the sheet's ends (|y| > 5) the end row carries on unchanged
+      const yc = Math.max(-SIDE, Math.min(SIDE, y))
+      const zl = push(-SIDE, yc)
+      const zr = push(SIDE, yc)
       verts.set([-HALF, y, zl, -SIDE, y, zl, SIDE, y, zr, HALF, y, zr], r * 12)
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, g.vbo)
