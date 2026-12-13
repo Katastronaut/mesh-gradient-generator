@@ -42,7 +42,7 @@ import {
   RATIOS,
   SIZE_PRESETS,
   addColor,
-  newSeed,
+  newTime,
   randomColors,
   removeColor,
   shuffleColors,
@@ -338,21 +338,50 @@ function FillSection({ state, set, checkpoint, adjust, setAdjust }: Props) {
 }
 
 const STYLES: { value: RenderStyle; label: string; hint: string }[] = [
-  { value: "shader", label: "Shader", hint: "Folded 3D surface with light and sheen" },
+  { value: "shader", label: "Shader", hint: "Bent 3D sheet, uses the first three colors" },
   { value: "flow", label: "Flow", hint: "Curved shapes, crisp folds and wide glows" },
   { value: "mesh", label: "Mesh", hint: "Angular shapes, one shared blur" },
 ]
 
 type ShaderKey = keyof typeof DEFAULT_SHADER
 
-const SHADER_FIELDS: { key: ShaderKey; prefix: string; title: string; min: number; max: number; step: number; unit?: string }[] = [
-  { key: "strength", prefix: "Strength", title: "How much noise bends the waves", min: 0, max: 10, step: 0.1 },
-  { key: "density", prefix: "Density", title: "Noise size – higher gives more, smaller bends", min: 0, max: 5, step: 0.1 },
-  { key: "frequency", prefix: "Freq", title: "Number of folds", min: 0, max: 10, step: 0.1 },
-  { key: "amplitude", prefix: "Amp", title: "Height of the folds", min: 0, max: 3, step: 0.1 },
-  { key: "angle", prefix: "Angle", title: "Direction of the folds", min: 0, max: 360, step: 1, unit: "°" },
-  { key: "zoom", prefix: "Zoom", title: "Camera zoom", min: 20, max: 300, step: 1, unit: "%" },
-  { key: "reflection", prefix: "Gloss", title: "Reflection / sheen of the surface", min: 0, max: 100, step: 1, unit: "%" },
+type ShaderField = { key: ShaderKey; prefix: string; title: string; min: number; max: number; step: number; unit?: string }
+
+const SHADER_GROUPS: { title: string; fields: ShaderField[] }[] = [
+  {
+    title: "Shape",
+    fields: [
+      { key: "strength", prefix: "Strength", title: "Noise push of the sheet", min: 0, max: 10, step: 0.1 },
+      { key: "density", prefix: "Density", title: "Noise density", min: 0, max: 10, step: 0.1 },
+      { key: "time", prefix: "Time", title: "Where in the noise the sheet sits – Random picks a new one", min: 0, max: 100, step: 0.1 },
+      { key: "light", prefix: "Light", title: "Light intensity", min: 0, max: 3, step: 0.1 },
+    ],
+  },
+  {
+    title: "Position",
+    fields: [
+      { key: "posX", prefix: "X", title: "Position X", min: -10, max: 10, step: 0.1 },
+      { key: "posY", prefix: "Y", title: "Position Y", min: -10, max: 10, step: 0.1 },
+      { key: "posZ", prefix: "Z", title: "Position Z", min: -10, max: 10, step: 0.1 },
+    ],
+  },
+  {
+    title: "Rotation",
+    fields: [
+      { key: "rotX", prefix: "X", title: "Rotation X", min: -360, max: 360, step: 1, unit: "°" },
+      { key: "rotY", prefix: "Y", title: "Rotation Y", min: -360, max: 360, step: 1, unit: "°" },
+      { key: "rotZ", prefix: "Z", title: "Rotation Z", min: -360, max: 360, step: 1, unit: "°" },
+    ],
+  },
+  {
+    title: "Camera",
+    fields: [
+      { key: "distance", prefix: "Distance", title: "Camera distance", min: 0.5, max: 30, step: 0.1 },
+      { key: "zoom", prefix: "Zoom", title: "Camera zoom", min: 0.1, max: 30, step: 0.1 },
+      { key: "azimuth", prefix: "Azimuth", title: "Camera azimuth angle", min: 0, max: 360, step: 1, unit: "°" },
+      { key: "polar", prefix: "Polar", title: "Camera polar angle", min: 0, max: 180, step: 1, unit: "°" },
+    ],
+  },
 ]
 
 function ShaderSection({ state, patch, checkpoint }: Props) {
@@ -361,7 +390,7 @@ function ShaderSection({ state, patch, checkpoint }: Props) {
       title="Shader"
       actions={
         <>
-          <PanelIcon label="New noise seed" onClick={() => patch({ seed: newSeed() })}>
+          <PanelIcon label="New time" onClick={() => patch({ time: newTime() })}>
             <Dices />
           </PanelIcon>
           <PanelIcon label="Reset shader" onClick={() => patch({ ...DEFAULT_SHADER })}>
@@ -370,22 +399,27 @@ function ShaderSection({ state, patch, checkpoint }: Props) {
         </>
       }
     >
-      <div className="grid grid-cols-2 items-center gap-2">
-        {SHADER_FIELDS.map((f) => (
-          <NumberField
-            key={f.key}
-            prefix={f.prefix}
-            title={`${f.title} – drag to adjust`}
-            value={state[f.key]}
-            min={f.min}
-            max={f.max}
-            step={f.step}
-            unit={f.unit}
-            onScrubStart={checkpoint}
-            onChange={(v, r) => patch({ [f.key]: v }, r)}
-          />
-        ))}
-      </div>
+      {SHADER_GROUPS.map((group) => (
+        <div key={group.title} className="space-y-1.5">
+          <p className="text-muted-foreground">{group.title}</p>
+          <div className={cn("grid items-center gap-2", group.fields.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
+            {group.fields.map((f) => (
+              <NumberField
+                key={f.key}
+                prefix={f.prefix}
+                title={`${f.title} – drag to adjust`}
+                value={state[f.key]}
+                min={f.min}
+                max={f.max}
+                step={f.step}
+                unit={f.unit}
+                onScrubStart={checkpoint}
+                onChange={(v, r) => patch({ [f.key]: v }, r)}
+              />
+            ))}
+          </div>
+        </div>
+      ))}
     </PanelSection>
   )
 }

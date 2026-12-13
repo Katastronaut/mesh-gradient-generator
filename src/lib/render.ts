@@ -135,14 +135,17 @@ export function buildSVG(s: MeshState, idPrefix = "mg", outW = s.width, outH = s
     `<g${hasContrast ? ` filter="url(#${id("contrast")})"` : ""}>`,
     `<g${hasBright ? ` filter="url(#${id("brightness")})"` : ""}>`,
     shader
-      ? `<image xlink:href="${shaderImage(s, shaderPx)}" width="${w}" height="${h}" preserveAspectRatio="none"/>`
+      ? `<image id="${id("ribbon")}" xlink:href="${shaderImage(s, shaderPx)}" width="${w}" height="${h}" preserveAspectRatio="none"/>`
       : flow
       ? `<rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${flowShapes}`
       : `<g filter="url(#${id("blur")})"><rect x="${-w}" y="${-h}" width="${3 * w}" height="${3 * h}" ${paint(bg)}/>${shapes}</g>`,
     `</g></g></g>`,
+    // shader style: grain only where the sheet is (it is transparent around it)
+    shader && hasGrain ? `<mask id="${id("ribbon-mask")}" style="mask-type:alpha"><use xlink:href="#${id("ribbon")}"/></mask><g mask="url(#${id("ribbon-mask")})">` : "",
     hasGrain && s.grainType === "svg" ? `<rect width="${w}" height="${h}" fill="#fff" filter="url(#${id("noise")})"/>` : "",
     hasGrain && s.grainType === "image" ? `<rect width="${w}" height="${h}" fill="url(#${id("noise-tile")})" style="mix-blend-mode:color-burn"/>` : "",
     hasGrain && s.grainType === "soft" ? `<rect width="${w}" height="${h}" fill="#808080" filter="url(#${id("soft")})" style="mix-blend-mode:overlay" opacity="${f(SOFT_OPACITY * s.grain)}"/>` : "",
+    shader && hasGrain ? `</g>` : "",
     `<defs>`,
     hasBright ? `<filter id="${id("brightness")}">${transfer(`slope="${f(b)}"`)}</filter>` : "",
     hasContrast ? `<filter id="${id("contrast")}">${transfer(`slope="${f(c)}" intercept="${f(0.5 - 0.5 * c)}"`)}</filter>` : "",
